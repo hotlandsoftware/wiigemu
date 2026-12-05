@@ -31,12 +31,15 @@
 # mappings are copied from your own Dolphin config on every run, with the
 # Wii Remote set to sideways; your own Dolphin settings are never changed.
 # The emulated SD card is synced from sd/ (sd/apps/gemu/ is the packaged app).
+#
+# Windows: run it from an MSYS2 or Git Bash shell, or tools\run-dolphin.cmd
+# from PowerShell / cmd.  Dolphin.exe is looked for on PATH, in Program Files
+# and in Downloads\dolphin*\Dolphin-x64\; set DOLPHIN=C:\...\Dolphin.exe if it
+# is elsewhere.  Building needs devkitPro in MSYS2 (tools/install-devkitpro.sh);
+# from Git Bash the script restarts itself in that MSYS2 shell.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DOLPHIN=${DOLPHIN:-dolphin-emu}
-USER_CFG=${XDG_CONFIG_HOME:-$HOME/.config}/dolphin-emu
-USER_NAND=${XDG_DATA_HOME:-$HOME/.local/share}/dolphin-emu/Wii
 HBC_TITLE=000100014C554C5A          # "LULZ", the Homebrew Channel
 HBC_DIR=title/00010001/4c554c5a
 
@@ -56,7 +59,75 @@ for arg in "$@"; do
     esac
 done
 
-command -v "$DOLPHIN" >/dev/null || { echo "$DOLPHIN not found (set DOLPHIN=...)" >&2; exit 1; }
+windows=
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
+
+# Building on Windows needs devkitPro's MSYS2 (its make and toolchain).  From
+# Git Bash, or any shell without them, carry on in that MSYS2 instead.
+if [ -n "$windows" ] && [ -n "$build" ] && [ -z "${DEVKITPRO:-}" ] && [ -z "${GEMU_MSYS2:-}" ]; then
+    for b in /c/devkitPro/msys2/usr/bin/bash.exe /c/msys64/usr/bin/bash.exe; do
+        r=${b%/usr/bin/bash.exe}
+        if [ -x "$b" ] && { [ -d "$r/opt/devkitpro/devkitPPC" ] || [ -d /c/devkitPro/devkitPPC ]; }; then
+            export GEMU_MSYS2=1 MSYSTEM=MSYS CHERE_INVOKING=1 MSYS2_PATH_TYPE=inherit
+            # A login shell may start in $HOME: go back here (Windows path,
+            # which either shell understands) before running the script.
+            exec "$b" -lc 'cd "$1" && shift && exec bash "$@"' bash "$(cygpath -m "$PWD")" "$0" "$@"
+        fi
+    done
+    echo "devkitPro not found: run tools/install-devkitpro.sh in an MSYS2 shell" >&2
+    echo "(https://www.msys2.org), or use --no-build with a gemu.dol built elsewhere." >&2
+    exit 1
+fi
+
+# Paths handed to Dolphin (arguments, its .ini files): native ones on Windows.
+winpath() { if [ -n "$windows" ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+
+if [ -n "$windows" ]; then
+    # Windows' own folders, asked of Windows (the shell may not carry
+    # %USERPROFILE% and friends, e.g. a login shell started from another).
+    winhome=$(cygpath -u "$(cygpath -F 40)")       # CSIDL_PROFILE
+    appdata=$(cygpath -u "$(cygpath -F 26)")       # CSIDL_APPDATA
+    pf=$(cygpath -u "$(cygpath -F 38)")            # CSIDL_PROGRAM_FILES
+    if [ -n "${DOLPHIN:-}" ]; then
+        DOLPHIN=$(cygpath -u "$DOLPHIN")
+    else
+        shopt -s nullglob
+        cands=("$(command -v Dolphin.exe || true)" "$pf"/Dolphin*/Dolphin.exe
+               "$winhome"/Downloads/[dD]olphin*/Dolphin-x64/Dolphin.exe)
+        shopt -u nullglob
+        DOLPHIN=
+        for c in "${cands[@]}"; do   # the newest one
+            [ -f "$c" ] && { [ -z "$DOLPHIN" ] || [ "$c" -nt "$DOLPHIN" ]; } && DOLPHIN=$c
+        done
+        [ -n "$DOLPHIN" ] || { echo "Dolphin.exe not found (set DOLPHIN=C:\\...\\Dolphin.exe)" >&2; exit 1; }
+    fi
+    [ -f "$DOLPHIN" ] || { echo "$DOLPHIN not found (set DOLPHIN=...)" >&2; exit 1; }
+    # Dolphin's own user folder: User\ next to a portable Dolphin.exe, else
+    # %APPDATA%\Dolphin Emulator (older versions: Documents\Dolphin Emulator).
+    dolphin_dir=$(dirname "$DOLPHIN")
+    if [ -f "$dolphin_dir/portable.txt" ]; then
+        user_dir=$dolphin_dir/User
+    else
+        user_dir="$appdata/Dolphin Emulator"
+        docs="$winhome/Documents/Dolphin Emulator"
+        [ ! -d "$user_dir" ] && [ -d "$docs" ] && user_dir=$docs
+    fi
+    USER_CFG=$user_dir/Config
+    USER_NAND=$user_dir/Wii
+else
+    DOLPHIN=${DOLPHIN:-dolphin-emu}
+    command -v "$DOLPHIN" >/dev/null || { echo "$DOLPHIN not found (set DOLPHIN=...)" >&2; exit 1; }
+    USER_CFG=${XDG_CONFIG_HOME:-$HOME/.config}/dolphin-emu
+    USER_NAND=${XDG_DATA_HOME:-$HOME/.local/share}/dolphin-emu/Wii
+fi
+
+# Python for the .ini edits and the GC embed pack (Windows: often just
+# "python", or only the py launcher).  A command line, so used unquoted.
+PYTHON=
+for p in python3 python "py -3"; do
+    $p -c '' >/dev/null 2>&1 && { PYTHON=$p; break; }
+done
+[ -n "$PYTHON" ] || { echo "Python 3 not found" >&2; exit 1; }
 
 machine_for() {   # ROM file -> machine folder name
     case ${1,,} in
@@ -81,7 +152,7 @@ else
 fi
 build_dol() {   # GameCube: after staging, since the SD tree goes into the DOL
     [ -n "$build" ] || return 0
-    local mk=(make -C "$ROOT" --no-print-directory)
+    local mk=(make -C "$ROOT" --no-print-directory PYTHON="$PYTHON")
     [ -n "$gc" ] && mk+=(PLATFORM=gc EMBED="$sd/gemu")
     [ -n "$netplay" ] && mk+=(AUTOTEST_NETPLAY=1)
     if [ -n "$autotest" ]; then
@@ -134,7 +205,7 @@ fi
 
 # set_ini FILE SECTION KEY VALUE... : update keys, keep everything else.
 set_ini() {
-    python3 -I - "$@" <<'EOF'
+    $PYTHON -I - "$@" <<'EOF'
 import configparser, sys
 path, args = sys.argv[1], sys.argv[2:]
 ini = configparser.ConfigParser(interpolation=None, strict=False)
@@ -150,8 +221,8 @@ EOF
 cfg=$profile/Config
 set_ini "$cfg/Dolphin.ini" \
     Core WiiSDCard True  Core WiiSDCardEnableFolderSync True \
-    General WiiSDCardPath "$profile/WiiSD.raw" \
-    General WiiSDCardSyncFolder "$sd/" \
+    General WiiSDCardPath "$(winpath "$profile/WiiSD.raw")" \
+    General WiiSDCardSyncFolder "$(winpath "$sd")/" \
     Interface ConfirmStop False  Interface ShowSplash False \
     AutoUpdate UpdateTrack ""
 
@@ -179,17 +250,34 @@ if [ -n "$hbc" ] && [ -z "$autotest" ]; then
         mkdir -p "$profile/Wii" && cp -a "$USER_NAND/." "$profile/Wii/"
     fi
     echo "Starting the Homebrew Channel; GEMU is in sd/apps/gemu/"
-    exec "$DOLPHIN" -u "$profile" -n "$HBC_TITLE"
+    exec "$DOLPHIN" -u "$(winpath "$profile")" -n "$HBC_TITLE"
 fi
 if [ -z "$autotest" ]; then
     echo "Starting $dol"
     echo "ROMs: $sd/gemu/<machine>/   Dolphin profile: $profile"
-    exec "$DOLPHIN" -u "$profile" -e "$dol"
+    exec "$DOLPHIN" -u "$(winpath "$profile")" -e "$(winpath "$dol")"
 fi
 
 rm -rf "$profile/Dump"
 echo "Autotest${autotest:+ (AUTOTEST=$autotest)}: running Dolphin for ${seconds}s..."
-timeout "$seconds" "$DOLPHIN" --batch -u "$profile" -e "$dol" >"$profile/dolphin.log" 2>&1 || true
+dolphin_args=(--batch -u "$(winpath "$profile")" -e "$(winpath "$dol")")
+if [ -n "$windows" ]; then
+    # timeout would kill Dolphin.exe outright, leaving the audio dump
+    # unfinished; closing its window (taskkill without /F) stops it cleanly.
+    "$DOLPHIN" "${dolphin_args[@]}" >"$profile/dolphin.log" 2>&1 &
+    pid=$!
+    sleep "$seconds"
+    winpid=$(cat "/proc/$pid/winpid" 2>/dev/null || true)
+    if [ -n "$winpid" ]; then taskkill //PID "$winpid" >/dev/null 2>&1 || true; fi
+    for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    if kill -0 "$pid" 2>/dev/null; then
+        if [ -n "$winpid" ]; then taskkill //F //PID "$winpid" >/dev/null 2>&1 || true; fi
+        kill "$pid" 2>/dev/null || true
+    fi
+    wait "$pid" 2>/dev/null || true
+else
+    timeout "$seconds" "$DOLPHIN" "${dolphin_args[@]}" >"$profile/dolphin.log" 2>&1 || true
+fi
 # Dolphin finishes writing the dump while shutting down; give it a moment.
 frame=
 for _ in $(seq 20); do

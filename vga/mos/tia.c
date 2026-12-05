@@ -37,7 +37,7 @@ static uint8_t write_delay(uint8_t reg) {
  * where a copy starts.  156 starts the main copy; the others sit 16, 32 or
  * 64 clocks on. */
 static uint8_t decodes[8][TIA_WIDTH];
-/* GEMU for Wii: clocks from counter value c until a decode (0 = at c). */
+/* Clocks from counter value c until a decode (0 = at c). */
 static uint8_t decode_dist[8][TIA_WIDTH];
 
 static void build_decodes(void) {
@@ -298,7 +298,7 @@ static void start_hmove(Tia *t) {
     t->m[0].moving = t->m[1].moving = t->p[0].moving = t->p[1].moving = t->bl.moving = true;
 }
 
-/* GEMU for Wii: the sound runs lazily, in batches (tia_sound_run), caught up
+/* The sound runs lazily, in batches (tia_sound_run), caught up
  * before anything that changes it and at the end of every tia_run. */
 static void sound_sync(Tia *t) {
     if (t->clock > t->sound_clock) {
@@ -591,7 +591,7 @@ int tia_object_x(const Tia *t, const TiaObject *o, int start_delay) {
     return (x0 + ticks + start_delay) % TIA_WIDTH;
 }
 
-/* ── GEMU for Wii: idle spans ─────────────────────────────────────────────── *
+/* ── Idle spans ───────────────────────────────────────────────────────────── *
  *
  * In the visible part of a line, while no object shows anything or is about
  * to start (no start decode before the span ends), no HMOVE is running, no

@@ -5,7 +5,7 @@
  * its PPU, APU and boards (desktop parts stubbed out by
  * tests/nes_ref_stubs.c, the run loop driven through the display and
  * monitor stubs), and without it against this repository's
- * hardware/machine/mos/nes_core.c and sources.  Both get the same
+ * hardware/machine/mos/nes/nes_core.c and sources.  Both get the same
  * controller input, frame by frame, and write each frame's hash and every
  * audio sample:
  *
@@ -13,7 +13,10 @@
  *
  * tools/a26_compare.py checks the two runs match.
  */
-#include <SDL2/SDL.h>
+#include "gemu/audio_out.h"
+#ifdef NES_REF
+#  include <SDL2/SDL.h>
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -24,7 +27,20 @@ static FILE *audio_out, *frames_out;
 static unsigned n_frames, frame_limit;
 static uint32_t lcg = 12345, held;
 
-/* ── SDL stub: record the samples ────────────────────────────────────────── */
+/* ── Audio output stub (gemu/audio_out.h): record the samples ─────────────── */
+struct GemuAudioOut { int unused; };
+static GemuAudioOut audio_dev;
+GemuAudioOut *gemu_audio_open(const char *who, int rate) { (void)who; (void)rate; return &audio_dev; }
+GemuAudioOut *gemu_audio_open_channels(const char *who, int rate, unsigned ch)
+{ (void)ch; return gemu_audio_open(who, rate); }
+void gemu_audio_close(GemuAudioOut *a) { (void)a; }
+void gemu_audio_flush(GemuAudioOut *a) { (void)a; }
+void gemu_audio_queue(GemuAudioOut *a, const float *x, size_t n)
+{ (void)a; fwrite(x, sizeof(float), n, audio_out); }
+uint32_t gemu_audio_queued(const GemuAudioOut *a) { (void)a; return 0; }
+uint32_t gemu_audio_underruns(const GemuAudioOut *a) { (void)a; return 0; }
+#ifdef NES_REF
+/* The reference (upstream at NES_REF_REV) still queues to SDL. */
 int SDL_InitSubSystem(Uint32 f) { (void)f; return 0; }
 void SDL_QuitSubSystem(Uint32 f) { (void)f; }
 const char *SDL_GetError(void) { return ""; }
@@ -37,7 +53,6 @@ int SDL_QueueAudio(SDL_AudioDeviceID d, const void *x, Uint32 l)
 { (void)d; fwrite(x, 1, l, audio_out); return 0; }
 Uint32 SDL_GetQueuedAudioSize(SDL_AudioDeviceID d) { (void)d; return 0; }
 void SDL_ClearQueuedAudio(SDL_AudioDeviceID d) { (void)d; }
-#ifdef NES_REF
 Uint32 SDL_GetTicks(void) { return 0; }
 void SDL_Delay(Uint32 ms) { (void)ms; }
 int SDL_ShowMessageBox(const SDL_MessageBoxData *d, int *b) { (void)d; *b = 0; return 0; }

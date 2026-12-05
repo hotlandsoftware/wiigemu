@@ -296,7 +296,7 @@ static inline void tick_one(Apu2a03 *a) {
 
 void apu2a03_tick(Apu2a03 *a) { tick_one(a); }
 
-/* ── GEMU for Wii: batched run ───────────────────────────────────────────────
+/* ── Batched run ─────────────────────────────────────────────────────────────
  * apu2a03_run() moves the channel timers on arithmetically between the
  * cycles where anything else happens - an output sample, a frame counter
  * step, a DMC timer expiry - and runs those through tick_one(), so the
@@ -584,8 +584,7 @@ void apu2a03_flush(Apu2a03 *a) {
         a->frame_n = 0;
         return;
     }
-    SDL_QueueAudio(a->audio_dev, a->frame_buf,
-                   (Uint32)(a->frame_n * sizeof(float)));
+    gemu_audio_queue(a->audio_dev, a->frame_buf, a->frame_n);
     a->frame_n = 0;
 }
 
@@ -593,7 +592,7 @@ void apu2a03_flush(Apu2a03 *a) {
 
 void apu2a03_reset(Apu2a03 *a) {
     /* Silence all channels, keep audio device and external hooks */
-    SDL_AudioDeviceID dev = a->audio_dev;
+    GemuAudioOut *dev = a->audio_dev;
     double pps              = a->clock_pps;
     uint8_t (*mr)(uint16_t, void*) = a->mem_read;
     void *mu = a->mem_ud;
@@ -632,32 +631,11 @@ bool apu2a03_init(Apu2a03 *a, uint32_t cpu_clock_hz) {
     a->frame_irq_enabled = true;
     a->clock_pps     = (double)cpu_clock_hz / (double)APU2A03_SAMPLE_RATE;
 
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) < 0) {
-        fprintf(stderr, "apu: SDL_InitSubSystem(AUDIO) failed: %s\n", SDL_GetError());
-        return false;
-    }
-
-    SDL_AudioSpec want = {
-        .freq     = APU2A03_SAMPLE_RATE,
-        .format   = AUDIO_F32SYS,
-        .channels = 1,
-        .samples  = 512,
-    };
-    SDL_AudioSpec have;
-    a->audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-    if (!a->audio_dev) {
-        fprintf(stderr, "apu: SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
-        return false;
-    }
-    SDL_PauseAudioDevice(a->audio_dev, 0);
-    return true;
+    a->audio_dev = gemu_audio_open("apu", (int)APU2A03_SAMPLE_RATE);
+    return a->audio_dev != NULL;
 }
 
 void apu2a03_destroy(Apu2a03 *a) {
-    if (a->audio_dev) {
-        SDL_CloseAudioDevice(a->audio_dev);
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
-        a->audio_dev = 0;
-    }
+    gemu_audio_close(a->audio_dev);
+    a->audio_dev = NULL;
 }

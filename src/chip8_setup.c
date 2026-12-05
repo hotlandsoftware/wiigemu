@@ -32,7 +32,7 @@ static WiiExit chip8_run(const char *rom_path)
         .bg_argb  = 0xFF000000u,
     };
 
-    Chip8State *s = chip8_machine_create(&cfg);
+    Chip8Machine *s = chip8_machine_create(&cfg);
     if (!s) return WII_EXIT_TO_MENU;          /* error already set */
     chip8_machine_run(s, &cfg);
     chip8_machine_destroy(s);

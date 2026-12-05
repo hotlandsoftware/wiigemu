@@ -67,3 +67,11 @@ INERT(hex_editor_create) INERT(hex_editor_destroy) INERT(hex_editor_hide)
 INERT(hex_editor_is_visible) INERT(hex_editor_refresh) INERT(hex_editor_show)
 INERT(nes_cheats_add) INERT(nes_cheats_find) INERT(nes_cheats_init) INERT(nes_cheats_remove)
 INERT(nes_cheats_set_enabled) INERT(nes_gg_decode)
+/* Netplay (no session: netplay_create gives NULL, so the rest isn't reached). */
+void gemu_display_add_netplay_item(GemuDisplay *d, const char *l, void (*a)(void *),
+                                   bool (*e)(void *), void *ud)
+{ (void)d; (void)l; (void)a; (void)e; (void)ud; }
+INERT(netplay_create) INERT(netplay_destroy) INERT(netplay_set_game) INERT(netplay_disconnect)
+INERT(netplay_leave_game) INERT(netplay_info) INERT(netplay_note) INERT(netplay_take_start)
+INERT(netplay_ready) INERT(netplay_frame) INERT(netplay_monitor) INERT(netplay_sync_hash)
+INERT(netplay_dialog_sdl_create)

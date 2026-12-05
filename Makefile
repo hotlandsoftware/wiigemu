@@ -12,7 +12,7 @@
 #   make test-a26 / test-nes -> 2600 / NES output bit-identical to upstream (host gcc)
 
 ifeq ($(strip $(DEVKITPRO)),)
-$(error DEVKITPRO is not set: source /etc/profile.d/devkit-env.sh (see tools/install-devkitpro.sh))
+$(error DEVKITPRO is not set: source /etc/profile.d/devkit-env.sh (see tools/install-devkitpro.sh; on Windows use an MSYS2 shell))
 endif
 ifeq ($(strip $(DEVKITPPC)),)
 DEVKITPPC := $(DEVKITPRO)/devkitPPC
@@ -36,6 +36,7 @@ BUILD   := build$(SUFFIX)
 .DEFAULT_GOAL := all
 TARGETS ?= chip8 mos
 GEMU    ?= gemu
+PYTHON  ?= python3
 DEFINES :=
 
 ifneq ($(AUTOTEST),)
@@ -48,21 +49,28 @@ TARGET  := gemu$(SUFFIX)-autotest
 endif
 
 # ── Sources ──────────────────────────────────────────────────────────────────
+# Files sit at the same paths as in upstream GEMU.
 # UPSTREAM files are verbatim copies from GEMU; keep them that way so they
 # can be re-synced (make check-upstream GEMU=/path/to/gemu).
+# FROZEN files are upstream's from before its NES moved to the cartridge
+# model (cart/nes_cart.h) and -M machine options: the Wii NES core
+# (hardware/machine/mos/nes/nes_core.c) is built on them.  Only their
+# #include paths follow upstream's layout; make check-upstream counts the
+# difference.
 
 UPSTREAM := core/include/gemu/tcg.h core/include/gemu/display.h \
             core/include/gemu/monitor.h core/include/gemu/menu.h \
-            core/include/gemu/gemu.h \
+            core/include/gemu/gemu.h core/include/gemu/audio_out.h \
             core/src/tcg.c core/src/menu.c \
             vga/x86/cgafont8x8.c vga/x86/cgafont8x8.h \
             vga/multi/vgafont16.c vga/multi/vgafont16.h
 
+# Wii platform layer; audio_out_wii.c is upstream's gemu/audio_out.h on ASND.
 SRCS := src/main.c \
         core/src/tcg.c core/src/menu.c \
         core/src/wii.c core/src/video_wii.c core/src/input_wii.c \
-        core/src/audio_wii.c core/src/menu_wii.c core/src/menubar_wii.c \
-        core/src/browser_wii.c \
+        core/src/audio_wii.c core/src/audio_out_wii.c \
+        core/src/menu_wii.c core/src/menubar_wii.c core/src/browser_wii.c \
         vga/x86/cgafont8x8.c vga/multi/vgafont16.c
 DATA :=
 
@@ -94,7 +102,7 @@ SRCS    += core/src/embed_fs.c
 DATA    += $(BUILD)/embed.bin
 $(BUILD)/embed.bin: FORCE
 	@mkdir -p $(BUILD)
-	@python3 -I tools/pack_embed.py "$(EMBED)" $@
+	@$(PYTHON) -I tools/pack_embed.py "$(EMBED)" $@
 endif
 
 # One block per machine family.
@@ -111,32 +119,34 @@ ifneq ($(filter mos,$(TARGETS)),)
 DEFINES  += -DHAVE_MOS
 SRCS     += src/mos_setup.c \
             cpu/mos/mos6502.c vga/mos/tia.c audio/tia_sound.c \
-            hardware/device/m6532.c hardware/machine/mos/a2600_cart.c \
-            hardware/machine/mos/a2600_bus.c hardware/machine/mos/machine_atari2600.c \
-            vga/mos/rp2c02.c audio/apu2a03.c \
-            hardware/machine/mos/nes_core.c hardware/machine/mos/nes_boards.c \
-            hardware/machine/mos/nes_pins.c hardware/machine/mos/machine_nes.c \
-            core/src/sdl_audio_wii.c
+            hardware/device/controller/m6532.c \
+            hardware/machine/mos/a2600/a2600_cart.c hardware/machine/mos/a2600/a2600_bus.c \
+            hardware/machine/mos/machine_atari2600.c \
+            vga/mos/rp2c02.c audio/apu2a03.c hardware/device/cart/nes_boards.c \
+            hardware/machine/mos/nes/nes_core.c hardware/machine/mos/nes/nes_pins.c \
+            hardware/machine/mos/machine_nes.c
 DATA     += data/machine/atari2600/testcart.a26
 UPSTREAM += cpu/mos/mos6502.c cpu/mos/mos6502.h \
-            hardware/device/m6532.c hardware/device/m6532.h hardware/device/hex_editor.h \
-            hardware/machine/mos/a2600_cart.c hardware/mos/a2600_cart.h \
-            hardware/mos/atari2600.h hardware/mos/mos6502cfg.h \
+            hardware/device/controller/m6532.c hardware/device/controller/m6532.h \
+            window/hex_editor.h hardware/device/storage/fds.h \
+            hardware/machine/mos/a2600/a2600_cart.c hardware/mos/a2600/a2600_cart.h \
+            hardware/mos/a2600/atari2600.h \
             core/include/gemu/gemu_display.h core/include/gemu/serial.h \
-            hardware/mos/nes.h hardware/mos/nes_boards.h hardware/mos/nes_pins.h \
-            hardware/machine/mos/nes_boards.c hardware/machine/mos/nes_pins.c \
-            hardware/device/fds.h
-# Upstream files carrying Wii speed-ups (lazy batched sound, TIA idle spans,
-# batched PPU and APU runs), output bit-identical to upstream's (make test-a26,
-# make test-nes).  Marked "GEMU for Wii".
-PATCHED  += vga/mos/tia.c vga/mos/tia.h audio/tia_sound.c audio/tia_sound.h \
-            vga/mos/rp2c02.c vga/mos/rp2c02.h audio/apu2a03.c audio/apu2a03.h
+            hardware/mos/nes/nes_pins.h hardware/machine/mos/nes/nes_pins.c \
+            vga/mos/tia.c vga/mos/tia.h audio/tia_sound.c audio/tia_sound.h \
+            audio/apu2a03.c audio/apu2a03.h
+FROZEN   += hardware/mos/mos6502cfg.h hardware/mos/nes/nes.h \
+            hardware/device/cart/nes_boards.c hardware/device/cart/nes_boards.h
+# Upstream files carrying Wii speed-ups (batched PPU runs, direct CHR
+# windows), output bit-identical to upstream's (make test-nes).  Marked
+# "GEMU for Wii".
+PATCHED  += vga/mos/rp2c02.c vga/mos/rp2c02.h
 endif
 
 # Hot emulation cores (run per colour clock / per cycle): inline aggressively.
 # On the 2600 this is ~25% faster than plain -O2.
 HOT_SRCS := cpu/mos/mos6502.c vga/mos/tia.c audio/tia_sound.c \
-            vga/mos/rp2c02.c audio/apu2a03.c hardware/machine/mos/nes_core.c
+            vga/mos/rp2c02.c audio/apu2a03.c hardware/machine/mos/nes/nes_core.c
 $(addprefix $(BUILD)/,$(HOT_SRCS:.c=.o)): CFLAGS += -O3 -finline-limit=1000
 
 # Embedded data: data/.../foo.8o -> foo_8o[] / foo_8o_size, header foo_8o.h
@@ -146,12 +156,14 @@ DATA_HDRS := $(DATA_OBJS:.o=.h)
 OBJS := $(addprefix $(BUILD)/,$(SRCS:.c=.o)) $(DATA_OBJS)
 DEPS := $(addprefix $(BUILD)/,$(SRCS:.c=.d))
 
-# Unified include path, as in upstream's configure.
-INCLUDES := -Icore/include -Icpu -Icpu/chip8 -Icpu/mos -Ivga -Ivga/x86 -Ivga/multi -Ivga/mos \
-            -Iaudio -Ihardware -Ihardware/mos -Ihardware/device \
-            -Ihardware/machine -Ihardware/machine/chip8 -Ihardware/machine/mos -Isrc \
-            -Icompat \
-            -I$(BUILD)/data \
+# Unified include path: upstream configure's inc_dirs, for the families here.
+INCLUDES := -Icore/include -Icpu -Ivga -Iaudio \
+            -Ihardware -Ihardware/machine -Ihardware/device -Iwindow \
+            -Ihardware/mos -Ihardware/mos/nes -Ihardware/mos/a2600 \
+            -Ihardware/machine/chip8 -Ihardware/machine/mos \
+            -Ihardware/machine/mos/nes -Ihardware/machine/mos/a2600 \
+            -Ivga/mos -Ivga/multi -Ivga/x86 -Icpu/chip8 -Icpu/mos -Isrc \
+            -Icompat -I$(BUILD)/data \
             -I$(LIBOGC_INC) $(foreach d,$(PORTLIBS),-I$(d)/include)
 CFLAGS   := -O2 -g -Wall -Wextra -Wno-unused-parameter -std=gnu11 \
             $(MACHDEP) $(DEFINES) $(INCLUDES) -MMD -MP
@@ -210,60 +222,80 @@ run:
 check-upstream:
 	@test -d "$(GEMU)" || { echo "no GEMU checkout at '$(GEMU)' (set GEMU=...)"; exit 1; }
 	@rc=0; for f in $(UPSTREAM); do \
-	    cmp -s "$$f" "$(GEMU)/$$f" || { echo "differs: $$f"; rc=1; }; \
+	    diff -q --strip-trailing-cr "$$f" "$(GEMU)/$$f" >/dev/null || { echo "differs: $$f"; rc=1; }; \
 	done; [ $$rc = 0 ] && echo "all $(words $(UPSTREAM)) upstream files match $(GEMU)"; \
 	for f in $(PATCHED); do \
-	    echo "patched: $$f ($$(diff -u "$(GEMU)/$$f" "$$f" | grep -c '^[-+][^-+]') lines changed)"; \
+	    echo "patched: $$f ($$(diff -u --strip-trailing-cr "$(GEMU)/$$f" "$$f" | grep -c '^[-+][^-+]') lines changed)"; \
+	done; \
+	for f in $(FROZEN); do \
+	    if [ -f "$(GEMU)/$$f" ]; then \
+	        echo "frozen:  $$f ($$(diff -u --strip-trailing-cr "$(GEMU)/$$f" "$$f" | grep -c '^[-+][^-+]') lines behind)"; \
+	    else echo "frozen:  $$f (gone upstream)"; fi; \
 	done; exit $$rc
 
-# ── Atari 2600 bit-exactness: our TIA/bus vs upstream GEMU's (host build) ──
+# ── Atari 2600 bit-exactness: our bus vs upstream's eager one (host build) ──
 HOSTCC      ?= gcc
 A26_ROMS    ?= $(wildcard roms/atari2600/*.a26 roms/atari2600/*.bin)
 A26_CYCLES  ?= 12000000
 A26_TEST    := build-host/a26
 A26_CORE     = cpu/mos/mos6502.c vga/mos/tia.c audio/tia_sound.c \
-               hardware/device/m6532.c hardware/machine/mos/a2600_cart.c
-A26_INC      = -Icore/include -Icpu/mos -Ivga/mos -Iaudio -Ihardware/mos -Ihardware/device
+               hardware/device/controller/m6532.c hardware/machine/mos/a2600/a2600_cart.c
+A26_INC      = -Icore/include -Icpu/mos -Ivga/mos -Iaudio -Ihardware/device -Iwindow \
+               -Ihardware/mos -Ihardware/mos/a2600
 
 test-a26:
 	@test -d "$(GEMU)" || { echo "needs the upstream GEMU checkout in '$(GEMU)' (set GEMU=...)"; exit 1; }
 	@mkdir -p $(A26_TEST)
 	@$(HOSTCC) -O2 -DA26_REF -Icompat $(subst -I,-I$(GEMU)/,$(A26_INC)) tests/a26_exact.c \
 	    $(addprefix $(GEMU)/,$(A26_CORE)) -o $(A26_TEST)/ref
-	@$(HOSTCC) -O2 -Icompat $(A26_INC) -Ihardware/machine/mos tests/a26_exact.c \
-	    $(A26_CORE) hardware/machine/mos/a2600_bus.c -o $(A26_TEST)/ours
+	@$(HOSTCC) -O2 -Icompat $(A26_INC) -Ihardware/machine/mos/a2600 tests/a26_exact.c \
+	    $(A26_CORE) hardware/machine/mos/a2600/a2600_bus.c -o $(A26_TEST)/ours
 	@rc=0; for rom in data/machine/atari2600/testcart.a26 $(A26_ROMS); do \
 	    n=$$(basename "$$rom"); \
 	    t0=$$(date +%s%N); $(A26_TEST)/ref  "$$rom" $(A26_CYCLES) $(A26_TEST)/ref  >/dev/null; \
 	    t1=$$(date +%s%N); $(A26_TEST)/ours "$$rom" $(A26_CYCLES) $(A26_TEST)/ours >/dev/null; \
 	    t2=$$(date +%s%N); \
-	    python3 -I tools/a26_compare.py $(A26_TEST)/ref $(A26_TEST)/ours "$$n" || rc=1; \
+	    $(PYTHON) -I tools/a26_compare.py $(A26_TEST)/ref $(A26_TEST)/ours "$$n" || rc=1; \
 	    echo "     upstream $$(( (t1-t0)/1000000 )) ms, ours $$(( (t2-t1)/1000000 )) ms"; \
 	done; exit $$rc
 
 # ── NES bit-exactness: our nes_core.c vs upstream's machine_nes.c (host build) ──
+# The reference is upstream at NES_REF_REV, the commit the FROZEN NES files
+# come from (current upstream's NES is built differently), exported from
+# $(GEMU) with git archive into build-host/.
 NES_ROMS    ?= $(wildcard roms/nes/*.nes)
 NES_FRAMES  ?= 1800
 NES_TEST    := build-host/nes
-NES_CORE     = vga/mos/rp2c02.c audio/apu2a03.c cpu/mos/mos6502.c \
+NES_REF_REV ?= 3b87d8bf4274
+NES_REF_SRC := $(NES_TEST)/upstream-$(NES_REF_REV)
+NES_REF_CORE = vga/mos/rp2c02.c audio/apu2a03.c cpu/mos/mos6502.c \
                hardware/machine/mos/nes_boards.c hardware/machine/mos/nes_pins.c
-NES_INC      = -Icore/include -Icpu/mos -Ivga/mos -Iaudio -Ihardware -Ihardware/mos -Ihardware/device
+NES_REF_INC  = -Icore/include -Icpu/mos -Ivga/mos -Iaudio -Ihardware -Ihardware/mos -Ihardware/device
+NES_CORE     = vga/mos/rp2c02.c audio/apu2a03.c cpu/mos/mos6502.c \
+               hardware/device/cart/nes_boards.c hardware/machine/mos/nes/nes_pins.c
+NES_INC      = -Icore/include -Icpu/mos -Ivga/mos -Iaudio -Ihardware -Ihardware/device -Iwindow \
+               -Ihardware/mos -Ihardware/mos/nes -Ihardware/machine/mos/nes
 
 test-nes:
 	@test -d "$(GEMU)" || { echo "needs the upstream GEMU checkout in '$(GEMU)' (set GEMU=...)"; exit 1; }
 	@test -n "$(NES_ROMS)" || { echo "no ROMs: put .nes files in roms/nes/ or set NES_ROMS=..."; exit 1; }
 	@mkdir -p $(NES_TEST)
-	@$(HOSTCC) -O2 -w -DNES_REF $$(pkg-config --cflags sdl2) $(subst -I,-I$(GEMU)/,$(NES_INC)) -I$(GEMU)/crt \
-	    tests/nes_exact.c tests/nes_ref_stubs.c $(GEMU)/hardware/machine/mos/machine_nes.c \
-	    $(addprefix $(GEMU)/,$(NES_CORE)) -lm -o $(NES_TEST)/ref
-	@$(HOSTCC) -O2 -Icompat $(NES_INC) -Ihardware/machine/mos tests/nes_exact.c \
-	    hardware/machine/mos/nes_core.c $(NES_CORE) -lm -o $(NES_TEST)/ours
+	@test -d $(NES_REF_SRC) || { rm -rf $(NES_REF_SRC).tmp && mkdir -p $(NES_REF_SRC).tmp && \
+	    git -C "$(GEMU)" archive $(NES_REF_REV) core cpu vga audio hardware crt | tar -x -C $(NES_REF_SRC).tmp && \
+	    mv $(NES_REF_SRC).tmp $(NES_REF_SRC); }
+	@$(HOSTCC) -O2 -w -DNES_REF $$(pkg-config --cflags sdl2) -Umain -DSDL_MAIN_HANDLED \
+	    $(subst -I,-I$(NES_REF_SRC)/,$(NES_REF_INC)) \
+	    -I$(NES_REF_SRC)/crt tests/nes_exact.c tests/nes_ref_stubs.c \
+	    $(NES_REF_SRC)/hardware/machine/mos/machine_nes.c $(NES_REF_SRC)/core/src/sha256.c \
+	    $(addprefix $(NES_REF_SRC)/,$(NES_REF_CORE)) -lm -o $(NES_TEST)/ref
+	@$(HOSTCC) -O2 -Icompat $(NES_INC) tests/nes_exact.c \
+	    hardware/machine/mos/nes/nes_core.c $(NES_CORE) -lm -o $(NES_TEST)/ours
 	@rc=0; for rom in $(NES_ROMS); do \
 	    n=$$(basename "$$rom"); \
 	    t0=$$(date +%s%N); $(NES_TEST)/ref  "$$rom" $(NES_FRAMES) $(NES_TEST)/ref  >/dev/null 2>&1; \
 	    t1=$$(date +%s%N); $(NES_TEST)/ours "$$rom" $(NES_FRAMES) $(NES_TEST)/ours >/dev/null; \
 	    t2=$$(date +%s%N); \
-	    python3 -I tools/a26_compare.py $(NES_TEST)/ref $(NES_TEST)/ours "$$n" || rc=1; \
+	    $(PYTHON) -I tools/a26_compare.py $(NES_TEST)/ref $(NES_TEST)/ours "$$n" || rc=1; \
 	    echo "     upstream $$(( (t1-t0)/1000000 )) ms, ours $$(( (t2-t1)/1000000 )) ms"; \
 	done; exit $$rc
 

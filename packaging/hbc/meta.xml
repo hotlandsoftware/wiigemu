@@ -2,7 +2,7 @@
 <app version="1">
   <name>GEMU</name>
   <coder>Hotlands Software</coder>
-  <version>0.0.1A</version>
+  <version>0.0.1 RC1</version>
   <release_date>20261106000000</release_date>
   <short_description>A multi-machine emulator</short_description>
   <long_description>This is a port of GEMU ("Generic EMUlator") to the Nintendo Wii.

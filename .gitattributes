@@ -1,0 +1,5 @@
+# Shell scripts and makefiles must stay LF, even with core.autocrlf (bash
+# chokes on CR); the Windows batch wrapper must be CRLF.
+*.sh     text eol=lf
+Makefile text eol=lf
+*.cmd    text eol=crlf

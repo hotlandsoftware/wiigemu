@@ -75,17 +75,28 @@ read a pipe).  Autotest builds don't fetch the public server lists.
 
 ## Upstream files - do not edit
 
-Copied verbatim from GEMU, listed in `UPSTREAM` in the Makefile (files in
-`PATCHED` carry marked "GEMU for Wii" speed-ups; `make check-upstream`
-counts their changed lines):
-`core/include/gemu/{tcg,display,monitor,menu}.h`, `core/src/{tcg,menu}.c`,
-`cpu/chip8/*`, `vga/x86/cgafont8x8.*`, `vga/multi/vgafont16.*`, and for the
-2600 `cpu/mos/mos6502.*`, `vga/mos/tia.*`, `audio/tia_sound.*`,
-`hardware/device/m6532.*`, `hardware/machine/mos/a2600_cart.c`, `hardware/mos/*.h`;
-for the NES `vga/mos/rp2c02.*`, `audio/apu2a03.*`, `hardware/machine/mos/nes_{boards,pins}.c`,
-`hardware/device/fds.h`; and the headers they include. Fix bugs upstream and re-copy.
-`compat/SDL2/SDL.h` + `core/src/sdl_audio_wii.c` give upstream sound code the
-SDL audio queue it uses (SDL_OpenAudioDevice / SDL_QueueAudio) on ASND.
+Files sit at the same paths as in upstream GEMU (its `hardware/device/
+{controller,storage,cart}/`, `hardware/{mos,machine/mos}/{a2600,nes}/`,
+`window/` layout), and the include path is upstream configure's `inc_dirs`.
+Copied verbatim from GEMU, listed in `UPSTREAM` in the Makefile;
+`make check-upstream GEMU=../gemu` checks them (line endings ignored):
+`core/include/gemu/{tcg,display,monitor,menu,gemu,audio_out,...}.h`,
+`core/src/{tcg,menu}.c`, `cpu/chip8/*`, `vga/x86/cgafont8x8.*`,
+`vga/multi/vgafont16.*`, for the 2600 `cpu/mos/mos6502.*`, `vga/mos/tia.*`,
+`audio/tia_sound.*`, `hardware/device/controller/m6532.*`,
+`hardware/{mos,machine/mos}/a2600/a2600_cart.*`, `hardware/mos/a2600/atari2600.h`;
+for the NES `audio/apu2a03.*`, `hardware/{mos,machine/mos}/nes/nes_pins.*`,
+`hardware/device/storage/fds.h`, `window/hex_editor.h`. Fix bugs upstream and re-copy.
+`PATCHED` (`vga/mos/rp2c02.*`) carry marked "GEMU for Wii" speed-ups;
+check-upstream counts their changed lines.  `FROZEN`
+(`hardware/mos/mos6502cfg.h`, `hardware/mos/nes/nes.h`,
+`hardware/device/cart/nes_boards.{c,h}`) are upstream's at 3b87d8bf4274, from
+before its NES moved to `cart/nes_cart.h` and `-M` machine options; the Wii
+NES core is built on them, so only their `#include` paths follow upstream.
+Upstream's sound chips queue to `gemu/audio_out.h`, implemented on ASND by
+`core/src/audio_out_wii.c` (Wii extras - chunk size, playback speed - in
+`gemu/audio_wii.h`); `compat/SDL2/SDL.h` is empty, for the `<SDL2/SDL.h>`
+upstream's tia_sound.h / apu2a03.h still include.
 Wii-specific code goes in `*_wii.c` / `*_wii.h`, `hardware/machine/`, `src/`.
 
 ---
@@ -159,8 +170,9 @@ Wii-specific code goes in `*_wii.c` / `*_wii.h`, `hardware/machine/`, `src/`.
   word pair per TIA pixel; canvas path for menu / pause / phosphor), and
   paces with the NES's frame skip. GameCube (Dolphin) Pitfall: 15.9 ms
   emulation + 4.2 draw/convert, 40 fps -> 12.0 + 1.0 ms, 60 fps. The TIA /
-  sound changes are `PATCHED`; `make test-a26` must stay identical to upstream
-  (add ROMs to roms/atari2600/ or A26_ROMS=...).
+  sound speed-ups are upstream's now (verbatim); `make test-a26` checks the
+  lazy bus (`hardware/machine/mos/a2600/a2600_bus.c`) against upstream's eager
+  one (add ROMs to roms/atari2600/ or A26_ROMS=...).
 - Pacing (`frames_wanted`): 1 frame per vblank; 2 when the audio queue is
   under one ASND buffer, 0 when > ~4 frames ahead. The ASND shim refills
   1024-sample buffers (longer than ASND's ~21 ms mixing pass) only when
@@ -169,10 +181,12 @@ Wii-specific code goes in `*_wii.c` / `*_wii.h`, `hardware/machine/`, `src/`.
 - The autotest overlay (2600, NES) shows emu/draw/convert, 60-frame avg/max,
   fps, loop/present time, frames per loop, audio queue and underruns (NES:
   also PPU and APU time).
-- NES (`hardware/machine/mos/machine_nes.c`, UI; `nes_core.c`, emulation):
-  `nes_core.c` is upstream machine_nes.c's emulation minus FDS / VS. System /
+- NES (`hardware/machine/mos/machine_nes.c`, UI; `hardware/machine/mos/nes/
+  nes_core.c`, emulation): `nes_core.c` is upstream machine_nes.c's emulation
+  (at 3b87d8bf4274) minus FDS / VS. System /
   Zapper / R.O.B. / Lua / Game Genie / cartridge-pin faults / monitor.
-  `make test-nes` builds upstream's machine_nes.c on the host (desktop parts
+  `make test-nes` builds upstream's machine_nes.c at `NES_REF_REV` (git
+  archive from $(GEMU) into build-host/) on the host (desktop parts
   stubbed by tests/nes_ref_stubs.c) and checks frames + audio identical
   (ROMs from roms/nes/ or NES_ROMS=..., no spaces in paths). Exact speed-ups:
   lazy PPU sync with deadlines (`ppu_deadline`, `rp2c02_ticks_to_event`: VBlank,

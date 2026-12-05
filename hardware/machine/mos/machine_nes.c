@@ -17,6 +17,7 @@
 #include "gemu/menubar_wii.h"
 #include "gemu/video_wii.h"
 #include "gemu/input_wii.h"
+#include "gemu/audio_wii.h"
 #ifdef GEMU_NETPLAY
 #include "gemu/netplay_wii.h"
 #include "gemu/sha256.h"
@@ -353,7 +354,7 @@ NesState *nes_create(const MosConfig *cfg)
      * frames (which need two frames to fit a vblank).  50 Hz TVs: as is,
      * catching up. */
     float ratio = wii_video_refresh_hz() / (float)(NES_CPU_HZ / NES_CPU_CYCLES_PER_FRAME);
-    if (s->apu.audio_dev && ratio > 0.99f && ratio < 1.01f) sdl_audio_wii_set_speed(ratio);
+    if (s->apu.audio_dev && ratio > 0.99f && ratio < 1.01f) gemu_audio_wii_set_speed(s->apu.audio_dev, ratio);
     sav_load(s);
 #ifdef GEMU_WII_AUTOTEST
     load_test_state(s);
@@ -608,15 +609,15 @@ static void menu_reset(void *ud)
  * the game keeping its speed - until the slowest of the last 60 frames
  * plus the drawing would fit again, with SKIP_MARGIN_US to spare. */
 #define FRAME_SAMPLES (APU2A03_SAMPLE_RATE / 60u)
-#define QUEUE_LOW     SDL_AUDIO_WII_CHUNK
-#define QUEUE_HIGH    (SDL_AUDIO_WII_CHUNK + 4u * FRAME_SAMPLES)
+#define QUEUE_LOW     GEMU_AUDIO_WII_CHUNK
+#define QUEUE_HIGH    (GEMU_AUDIO_WII_CHUNK + 4u * FRAME_SAMPLES)
 #define MAX_FRAMES_PER_PASS 3
 #define SKIP_MARGIN_US 1500u
 
 
 static uint32_t queued_samples(const NesState *s)
 {
-    return SDL_GetQueuedAudioSize(s->apu.audio_dev) / (uint32_t)sizeof(float);
+    return gemu_audio_queued(s->apu.audio_dev) / (uint32_t)sizeof(float);
 }
 
 /* vblanks: how many the previous pass (w->last_run frames) took. */
@@ -764,8 +765,8 @@ void nes_run(NesState *s, const MosConfig *cfg)
         if (!paused) {
             w->shown_loop = w->loop_us; w->shown_present = w->present_us;
             w->shown_run = w->n_run;
-            if (!w->underruns0) w->underruns0 = sdl_audio_wii_underruns + 1;
-            w->shown_underruns = sdl_audio_wii_underruns + 1 - w->underruns0;
+            if (!w->underruns0) w->underruns0 = gemu_audio_underruns(s->apu.audio_dev) + 1;
+            w->shown_underruns = gemu_audio_underruns(s->apu.audio_dev) + 1 - w->underruns0;
             w->shown_queue = s->apu.audio_dev ? queued_samples(s) : 0;
             w->iters++;
         }

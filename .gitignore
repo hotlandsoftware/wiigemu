@@ -1,8 +1,9 @@
-gemu/
+/gemu/
 build*/
 dist/
 *.elf
 *.dol
 .dolphin/
 sd/
-roms/
+/roms/
+tests/roms/

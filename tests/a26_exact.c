@@ -4,7 +4,7 @@
  * Built twice: with -DA26_REF against upstream GEMU's own sources and its
  * eager bus (the TIA run before every access, as machine_atari2600.c), and
  * without it against this repository's sources and hardware/machine/mos/
- * a2600_bus.c.  Each run feeds the same scripted inputs, changed at the same
+ * a2600/a2600_bus.c.  Each run feeds the same scripted inputs, changed at the same
  * CPU cycles, and writes every finished frame's hash and every audio sample:
  *
  *     a26_exact ROM CYCLES OUT     ->  OUT.frames (u64 per frame), OUT.audio (float)
@@ -13,26 +13,25 @@
  * since the lazy TIA finishes its last frame a little later).
  */
 #include "atari2600.h"
-#include <SDL2/SDL.h>
+#include "gemu/audio_out.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static FILE *audio_out;
 
-/* ── SDL audio-queue stub: record the samples ────────────────────────────── */
-int SDL_InitSubSystem(Uint32 f) { (void)f; return 0; }
-void SDL_QuitSubSystem(Uint32 f) { (void)f; }
-const char *SDL_GetError(void) { return ""; }
-SDL_AudioDeviceID SDL_OpenAudioDevice(const char *d, int c, const SDL_AudioSpec *w,
-                                      SDL_AudioSpec *h, int a)
-{ (void)d; (void)c; (void)a; if (h) *h = *w; return 1; }
-void SDL_PauseAudioDevice(SDL_AudioDeviceID d, int p) { (void)d; (void)p; }
-void SDL_CloseAudioDevice(SDL_AudioDeviceID d) { (void)d; }
-int SDL_QueueAudio(SDL_AudioDeviceID d, const void *x, Uint32 l)
-{ (void)d; fwrite(x, 1, l, audio_out); return 0; }
-Uint32 SDL_GetQueuedAudioSize(SDL_AudioDeviceID d) { (void)d; return 0; }
-void SDL_ClearQueuedAudio(SDL_AudioDeviceID d) { (void)d; }
+/* ── Audio output stub (gemu/audio_out.h): record the samples ─────────────── */
+struct GemuAudioOut { int unused; };
+static GemuAudioOut audio_dev;
+GemuAudioOut *gemu_audio_open(const char *who, int rate) { (void)who; (void)rate; return &audio_dev; }
+GemuAudioOut *gemu_audio_open_channels(const char *who, int rate, unsigned ch)
+{ (void)ch; return gemu_audio_open(who, rate); }
+void gemu_audio_close(GemuAudioOut *a) { (void)a; }
+void gemu_audio_flush(GemuAudioOut *a) { (void)a; }
+void gemu_audio_queue(GemuAudioOut *a, const float *x, size_t n)
+{ (void)a; fwrite(x, sizeof(float), n, audio_out); }
+uint32_t gemu_audio_queued(const GemuAudioOut *a) { (void)a; return 0; }
+uint32_t gemu_audio_underruns(const GemuAudioOut *a) { (void)a; return 0; }
 
 static Atari2600State S;
 

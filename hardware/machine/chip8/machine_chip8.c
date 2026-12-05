@@ -54,8 +54,8 @@ static const struct { uint32_t btn; uint8_t key; } direct_map[] = {
     { WII_BTN_X,      0xF }, { WII_BTN_Y,    0xE },
 };
 
-/* Chip8State comes first, so the API's Chip8State * is also a Chip8Wii *. */
-typedef struct {
+/* The machine the API hands out (chip8.h: Chip8Machine). */
+struct Chip8Machine {
     Chip8State s;
     uint8_t    image[CHIP8_MEM_SIZE];   /* memory after load, for reset */
     int        cpf;                     /* instructions per 60 Hz frame */
@@ -63,7 +63,7 @@ typedef struct {
     int        cursor;                  /* keypad cell, 0..15 */
     uint16_t   held;                    /* keypad state, for drawing */
     bool       paused_view;             /* Machine > Pause is on */
-} Chip8Wii;
+};
 
 /* ── ROM loading (raw .ch8 or Octo .8o, like upstream) ───────────────────── */
 
@@ -97,7 +97,7 @@ static char *read_file(const char *path, size_t max, size_t *len)
     return buf;
 }
 
-static bool load_image(Chip8Wii *m, const char *path)
+static bool load_image(Chip8Machine *m, const char *path)
 {
     uint8_t *rom = m->image + CHIP8_ROM_BASE;
     const int rom_max = CHIP8_MEM_SIZE - CHIP8_ROM_BASE;
@@ -131,7 +131,7 @@ static bool load_image(Chip8Wii *m, const char *path)
     return true;
 }
 
-static void chip8_machine_reset(Chip8Wii *m)
+static void chip8_machine_reset(Chip8Machine *m)
 {
     Chip8State *s = &m->s;
     gemu_tb_cache_flush(&s->tb_cache);
@@ -139,12 +139,13 @@ static void chip8_machine_reset(Chip8Wii *m)
     gemu_tb_cache_init(&s->tb_cache, free);
     memcpy(s->mem, m->image, sizeof(s->mem));
     s->PC = CHIP8_ROM_BASE;
+    s->rng = 0xDEADBEEFu;              /* RND's xorshift32 seed, as upstream */
     s->draw_flag = true;
 }
 
-Chip8State *chip8_machine_create(const Chip8Config *cfg)
+Chip8Machine *chip8_machine_create(const Chip8Config *cfg)
 {
-    Chip8Wii *m = calloc(1, sizeof(*m));
+    Chip8Machine *m = calloc(1, sizeof(*m));
     if (!m) { wii_set_error("Out of memory"); return NULL; }
     gemu_tb_cache_init(&m->s.tb_cache, free);
 
@@ -155,19 +156,19 @@ Chip8State *chip8_machine_create(const Chip8Config *cfg)
     m->cpf    = cfg->cpu_hz;      /* cycles per frame, as upstream */
     m->cursor = 5;                /* the "5" key */
     chip8_machine_reset(m);
-    return &m->s;
+    return m;
 }
 
-void chip8_machine_destroy(Chip8State *s)
+void chip8_machine_destroy(Chip8Machine *m)
 {
-    if (!s) return;
-    gemu_tb_cache_flush(&s->tb_cache);
-    free((Chip8Wii *)s);
+    if (!m) return;
+    gemu_tb_cache_flush(&m->s.tb_cache);
+    free(m);
 }
 
 /* ── One 60 Hz frame (mirrors upstream's display loop) ───────────────────── */
 
-static void chip8_frame(Chip8Wii *m, uint16_t held, uint16_t pressed)
+static void chip8_frame(Chip8Machine *m, uint16_t held, uint16_t pressed)
 {
     Chip8State *s = &m->s;
 
@@ -202,7 +203,7 @@ static void chip8_frame(Chip8Wii *m, uint16_t held, uint16_t pressed)
 #define MARGIN     24              /* outer margin (TV overscan) */
 #define GAP        16              /* between screen and keypad */
 
-static void draw_keypad(const Chip8Wii *m, int x, int y)
+static void draw_keypad(const Chip8Machine *m, int x, int y)
 {
     if (m->keypad_focus)                  /* focused: accent frame + cursor */
         wii_video_frame(x - 4, y - 4, KEYPAD_W + 8, KEYPAD_W + 8, 2, WII_COL_ACCENT);
@@ -227,7 +228,7 @@ static void draw_keypad(const Chip8Wii *m, int x, int y)
  */
 static void draw_game(void *ud)
 {
-    const Chip8Wii *m = ud;
+    const Chip8Machine *m = ud;
     const int W = wii_video_width(), H = wii_video_height();
     wii_video_clear(WII_COL_BLACK);
 
@@ -269,20 +270,20 @@ static void draw_game(void *ud)
 
 static const int speed_choices[] = { 5, 10, 15, 20, 30, 40, 60, 100, 200, 500, 1000 };
 
-static bool speed_is(void *ud, int cpf)    { return ((Chip8Wii *)ud)->cpf == cpf; }
-static void speed_set(void *ud, int cpf)   { ((Chip8Wii *)ud)->cpf = cpf; }
-static bool keypad_focused(void *ud, int arg) { (void)arg; return ((Chip8Wii *)ud)->keypad_focus; }
+static bool speed_is(void *ud, int cpf)    { return ((Chip8Machine *)ud)->cpf == cpf; }
+static void speed_set(void *ud, int cpf)   { ((Chip8Machine *)ud)->cpf = cpf; }
+static bool keypad_focused(void *ud, int arg) { (void)arg; return ((Chip8Machine *)ud)->keypad_focus; }
 static void keypad_toggle(void *ud, int arg)
 {
     (void)arg;
-    Chip8Wii *m = ud;
+    Chip8Machine *m = ud;
     m->keypad_focus = !m->keypad_focus;
 }
 static void menu_reset(void *ud) { chip8_machine_reset(ud); }
 
 static void machine_items(void *ud, GemuMenu *machine)
 {
-    Chip8Wii *m = ud;
+    Chip8Machine *m = ud;
     GemuMenu *speed = gemu_menu_add_submenu(machine, "Speed");
     bool listed = false;
     for (size_t i = 0; i < sizeof(speed_choices) / sizeof(speed_choices[0]); i++) {
@@ -311,7 +312,7 @@ static void input_items(void *ud, GemuMenu *input)
 
 /* ── Run loop ────────────────────────────────────────────────────────────── */
 
-static uint16_t keys_from_input(Chip8Wii *m, const WiiInput *in, uint16_t *pressed)
+static uint16_t keys_from_input(Chip8Machine *m, const WiiInput *in, uint16_t *pressed)
 {
     const uint32_t cursor_btns = WII_BTN_UP | WII_BTN_DOWN | WII_BTN_LEFT |
                                  WII_BTN_RIGHT | WII_BTN_ACCEPT;
@@ -336,9 +337,8 @@ static uint16_t keys_from_input(Chip8Wii *m, const WiiInput *in, uint16_t *press
     return held;
 }
 
-void chip8_machine_run(Chip8State *s, const Chip8Config *cfg)
+void chip8_machine_run(Chip8Machine *m, const Chip8Config *cfg)
 {
-    Chip8Wii *m = (Chip8Wii *)s;
     wii_video_set_color(WII_COL_GAME_FG, cfg->fg_argb & 0xFFFFFF);
     wii_video_set_color(WII_COL_GAME_BG, cfg->bg_argb & 0xFFFFFF);
 

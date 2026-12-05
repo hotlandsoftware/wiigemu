@@ -50,7 +50,14 @@ def lz4_block(d, p):
 
 def nes_layout():
     """offsetof(NesState, prg / cart) and sizeof(NesState) on the Wii."""
-    gcc = os.path.join(os.environ.get("DEVKITPPC", "/opt/devkitpro/devkitPPC"), "bin", "powerpc-eabi-gcc")
+    ppc = os.environ.get("DEVKITPPC", "/opt/devkitpro/devkitPPC")
+    if os.name == "nt" and ppc.startswith("/"):   # an MSYS2 path: find it on disk
+        for msys in ("C:/msys64", "C:/devkitPro/msys2"):
+            if os.path.isdir(msys + ppc):
+                ppc = msys + ppc; break
+        else:
+            ppc = ppc.replace("/opt/devkitpro", "C:/devkitPro", 1)
+    gcc = os.path.join(ppc, "bin", "powerpc-eabi-gcc")
     objdump = gcc.replace("gcc", "objdump")
     src = ('#include "nes.h"\n#include <stddef.h>\n'
            'const unsigned nes_off[3] = { offsetof(NesState, prg), sizeof(NesState),'
