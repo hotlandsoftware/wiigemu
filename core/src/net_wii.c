@@ -1,10 +1,9 @@
 /*
  * What upstream's netplay code (netplay.c, netplay_kaillera.c,
  * netplay_lists.c, verbatim) needs from the system that libogc doesn't
- * have: getaddrinfo() (IPv4 only, as the Wii's network is), select() (on
- * newlib's fd_set, over libogc's poll()), gemu/util.h's config directory -
- * sd:/gemu/ (or usb:/gemu/) - and the monitor's printf, which nothing
- * calls here (the Wii has no monitor).
+ * have: getaddrinfo() (IPv4 only, as the Wii's network is) and select()
+ * (on newlib's fd_set, over libogc's poll()).  Its config directory and the
+ * monitor's printf are core/src/util_wii.c and monitor_wii.c.
  *
  * libogc's socket() hands out ordinary file descriptors (its "soc" device,
  * set up by net_init), so close(), send() and recv() work as they are.
@@ -110,36 +109,7 @@ int select(int nfds, fd_set *rd, fd_set *wr, fd_set *ex, struct timeval *tv)
     return ready;
 }
 
-/* ── gemu/util.h ─────────────────────────────────────────────────────────── */
+/* gemu/util.h (sleep, the config directory) is core/src/util_wii.c. */
 
-void gemu_sleep_ms(unsigned ms)
-{
-    usleep(ms * 1000u);
-}
-
-/* <storage>/gemu/<file>: the SD card's if it has a gemu folder, else the
- * USB drive's, else the SD card's anyway. */
-void gemu_config_path(char *out, size_t len, const char *file)
-{
-    static const char *const roots[] = { "sd:/gemu", "usb:/gemu" };
-    const char *root = roots[0];
-    struct stat st;
-    for (size_t i = 0; i < sizeof(roots) / sizeof(roots[0]); i++)
-        if (stat(roots[i], &st) == 0 && S_ISDIR(st.st_mode)) { root = roots[i]; break; }
-    snprintf(out, len, "%s/%s", root, file);
-}
-
-void gemu_ensure_parent_dir(const char *path)
-{
-    char dir[512];
-    snprintf(dir, sizeof(dir), "%s", path);
-    char *sep = strrchr(dir, '/');
-    if (sep && sep > dir && sep[-1] != ':') { *sep = '\0'; mkdir(dir, 0777); }
-}
-
-/* ── The monitor (none on the Wii) ───────────────────────────────────────── */
-
-void gemu_monitor_printf(const GemuMonitor *mon, const char *fmt, ...)
-{
-    (void)mon; (void)fmt;
-}
+/* The monitor (gemu_monitor_printf, which netplay prints through) is in
+ * core/src/monitor_wii.c. */

@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<machine name="ibm5150" media="fda,fdb,hda:ibm-fixed-disk,hdb:ibm-fixed-disk" ram-min="16K" ram-max="640K" family="x86" description="IBM PC 5150 (1981)"
+        cpu="8088" vga="cga" ram="64K" status="imperfect">
+    <rom name="BIOS_IBM5150_16AUG82_5000024_U33.bin" region="bios"  addr="0x0000"
+         sha256="8aa2c24a4d342b77624cba34f4881ffee125e941900c45a186cf1c8af249cd1a"/>
+    <rom name="BIOS_IBM5150_19OCT81_5700671_U33.bin" region="bios"  addr="0x0000"
+         sha256="0932d30f91df12761e05bb0229508b4255329990e76264fdc8f1cdc3bf07c0e4"/>
+    <rom name="BIOS_IBM5150_24APR81_5700051_U33.bin" region="bios"  addr="0x0000"
+         sha256="a259306c47b43e14ef6378d7bdeff67331a2519d363bc36b3f354bc91a6874c8"/>
+    <rom name="BIOS_IBM5150_27OCT82_1501476_U33.bin" region="bios"  addr="0x0000"
+         sha256="3700c345f3dcb76039986429ade9ff0cffbc2f0cae535b987b95a5de8aa0094f"/>
+    <rom name="ibm-basic-1.00.rom"        region="basic" addr="0x0000"
+         sha256="2452b03b4b724b5b81e8cc367809c521144f5fe4e0425caee42ac71240b9b102"/>
+    <!-- IBM Fixed Disk Adapter BIOS (-device ibm-fixed-disk), at C8000h -->
+    <rom name="5000059_reduced_for_2732_or_27C32.bin" region="fixed-disk-5000059" addr="0x0000"
+         sha256="309c51a1bc41348bebc581e209d6e28a0b3327f6ad2cef6b5ba7cfd21e39fbc3"/>
+    <rom name="59X7291_reduced_for_2732_or_27C32.bin" region="fixed-disk-59x7291" addr="0x0000"
+         sha256="067a7fd9315aed963bb6b5641c2530fb651bd25c3bbe14762295dd1795c5dfd8"/>
+    <!-- -M ibm5150,NAME=VALUE: DIP switches, worked out from the setup unless given -->
+    <!-- The parts the machine builds (stage H2; see gemu/dev/device.h) -->
+    <part name="board" type="ibm5150-board"/>
+    <part name="board/cpu" type="i8088"/>
+    <part name="board/switches" type="ibm5150-switches" settings="yes"/>
+    <part name="board/dma" type="i8237"/>
+    <part name="board/pic" type="i8259"/>
+    <part name="board/pit" type="i8253"/>
+    <part name="board/ppi" type="i8255-pc"/>
+    <part name="board/kbd" type="ibm5150-keyboard"/>
+    <part name="board/speaker" type="pc-speaker"/>
+    <part name="isa" type="isa" bus="yes"/>
+</machine>

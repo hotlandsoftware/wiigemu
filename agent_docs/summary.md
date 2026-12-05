@@ -2,7 +2,8 @@
 
 Homebrew Channel port of GEMU. One `gemu.dol`; machine families are compiled
 in with `make TARGETS="..."` (-> `HAVE_<FAMILY>`), like upstream's
-`configure --target-list`. Currently: `chip8`, `mos` (Atari 2600, NES).
+`configure --target-list`. Currently: `chip8`, `mos` (Atari 2600, NES),
+`x86` (IBM 5150).
 
 ---
 
@@ -13,8 +14,13 @@ source /etc/profile.d/devkit-env.sh
 make                       # gemu.dol      make package -> dist/apps/gemu/
 tools/run-dolphin.sh       # build + start Dolphin (repo-local profile .dolphin/, SD from sd/)
 tools/run-dolphin.sh --autotest[=N]   # scripted run, frame -> build-autotest/dolphin/last-frame.png
-make check-upstream GEMU=gemu         # verbatim files still identical to upstream?
+tools/run-dolphin.sh --script=ibm5150 --autotest=N roms/ibm5150   # the 5150's own script
+make check-upstream GEMU=../gemu      # verbatim files still identical to upstream?
+make test-x86 GEMU=../gemu            # 5150 speed-ups bit-exact (host gcc; MSYS2 MINGW64)
 ```
+On Windows: MSYS2 with devkitPro (tools/install-devkitpro.sh), and
+tools\run-dolphin.cmd from PowerShell.  GameCube autotests dump no frames in
+this Dolphin (also before the 5150; not investigated).
 
 Verify UI/emulation changes with `--autotest=N` and read the saved frame:
 the script (tests/autotest_wii.c) is in input polls, one per video frame;
@@ -87,7 +93,10 @@ Copied verbatim from GEMU, listed in `UPSTREAM` in the Makefile;
 `hardware/{mos,machine/mos}/a2600/a2600_cart.*`, `hardware/mos/a2600/atari2600.h`;
 for the NES `audio/apu2a03.*`, `hardware/{mos,machine/mos}/nes/nes_pins.*`,
 `hardware/device/storage/fds.h`, `window/hex_editor.h`. Fix bugs upstream and re-copy.
-`PATCHED` (`vga/mos/rp2c02.*`) carry marked "GEMU for Wii" speed-ups;
+`PATCHED` (`vga/mos/rp2c02.*`; for the 5150 `core/src/dev/space.c`,
+`core/src/drive.c`, `core/include/gemu/dev/u128.h`, `hardware/device/timer/
+i8253.{c,h}`, `i8253_dev.c`, `machine_ibm5150.c` - see Machine notes) carry
+marked "GEMU for Wii" changes;
 check-upstream counts their changed lines.  `FROZEN`
 (`hardware/mos/mos6502cfg.h`, `hardware/mos/nes/nes.h`,
 `hardware/device/cart/nes_boards.{c,h}`) are upstream's at 3b87d8bf4274, from
@@ -206,6 +215,36 @@ Wii-specific code goes in `*_wii.c` / `*_wii.h`, `hardware/machine/`, `src/`.
   autotest build resumes from `<rom>.nesstate`, `load_test_state`). SMB
   World -1 underwater (Bloopers): 15.7 -> 11.8 ms. The user tests the other
   machines themselves: don't rerun 2600 checks for NES-only changes.
+- IBM 5150 (`hardware/machine/x86/machine_ibm5150.c`, upstream's, on its core
+  machine framework `core/src/dev/`): unlike the NES/2600 the machine file
+  isn't rewritten - its own run loop (`ibm5150_run`) runs against Wii
+  implementations of the front end: `core/src/gemu_display_wii.c`
+  (gemu/gemu_display.h: the picture to the TV - straight into the XFB as
+  YUYV unless the on-screen keyboard is up, ARGB colours in palette slots
+  128-255 with a pair->YUYV cache; keys by upstream's names from a USB
+  keyboard (libwiikeyboard, HID usages), the pads and the on-screen PC
+  keyboard (sticky Shift/Ctrl/Alt); the pointer from the IR, a USB mouse or
+  the C stick; HOME = menu bar with Drives (the monitor's media list, as
+  desktop's Blocks menu) and Machine > Pause -> monitor "stop"),
+  `core/src/monitor_wii.c` (no console; keeps media), `src/x86_setup.c` (ROMs
+  by SHA-256 via upstream's romdb in gemu/ibm5150/roms/ then gemu/ibm5150/,
+  newest BIOS; the chosen image is floppy A: up to 360K, else the fixed disk
+  with IBM's adapter; 256K, CGA, msmouse on COM1), `src/device_types_wii.c`
+  (configure's registry table, cut down), `tools/gen_romdb.py`
+  (generated/romdb.inc).  `gemu_drive_reset_all()` (drive.c, PATCHED) empties
+  the drive table between runs; the GameCube's embed: disks are snapshot=on.
+  Speed (Dolphin, Wii; budget 16.7 ms): was 21 ms machine + 5 ms draw, 30 fps;
+  now DOS idle ~8 ms + draw 3-4 ms, POST ~10.7 ms, 60 fps.  PATCHED, exact
+  (`make test-x86`: DOS from floppy and fixed disk, keys, mouse; every frame's
+  picture + RAM + registers, every sample): space.c (big-endian host),
+  i8253 lazy (clocks that only count are owed; `quiet[]`, `room`;
+  `i8253_sync` before reads/writes, pre_save/post_load), the 5150's bus
+  reads its BIOS first, u128.h divides by 32-bit digits on 32-bit hosts
+  (the mixer's per-sample muldiv was ~3 ms on the Wii's software 128-bit
+  division).  Left: the serial port polls the mouse every instruction (~9%
+  on the host profile).  Profiling: build the core on the host (the sampler
+  approach - a thread suspending the main one, RIP histogram - works where
+  MinGW's gprof doesn't).
 
 ## Known upstream CHIP-8 issues (also affect desktop GEMU)
 

@@ -4,12 +4,14 @@
 #   make PLATFORM=gc      -> gemu-gc.dol, the GameCube build (same code; ROMs
 #                            from an SD Gecko / SD2SP2; EMBED=dir bakes a
 #                            <machine>/<rom> tree into it, for Dolphin)
-#   make TARGETS="chip8"  -> choose machine families (default: all)
+#   make TARGETS="chip8"  -> choose machine families: chip8 mos x86 (default: all)
 #   make package          -> dist/apps/gemu/ for the Homebrew Channel
 #   make run              -> build and start in Dolphin (tools/run-dolphin.sh)
-#   make AUTOTEST=1       -> gemu-autotest.dol, scripted input (tests/autotest_wii.c)
+#   make AUTOTEST=1       -> gemu-autotest.dol, scripted input (tests/autotest_wii.c;
+#                            AUTOTEST_SCRIPT=ibm5150 for the IBM 5150's own script)
 #   make check-upstream   -> diff the verbatim GEMU files against $(GEMU)
-#   make test-a26 / test-nes -> 2600 / NES output bit-identical to upstream (host gcc)
+#   make test-a26 / test-nes / test-x86 -> 2600 / NES / IBM 5150 output
+#                            bit-identical to upstream's (host gcc)
 
 ifeq ($(strip $(DEVKITPRO)),)
 $(error DEVKITPRO is not set: source /etc/profile.d/devkit-env.sh (see tools/install-devkitpro.sh; on Windows use an MSYS2 shell))
@@ -22,7 +24,7 @@ PLATFORM ?= wii
 ifeq ($(PLATFORM),wii)
 include $(DEVKITPPC)/wii_rules
 SUFFIX   :=
-PLATLIBS := -lwiiuse -lbte
+PLATLIBS := -lwiikeyboard -lwiiuse -lbte
 else ifeq ($(PLATFORM),gc)
 include $(DEVKITPPC)/gamecube_rules
 SUFFIX   := -gc
@@ -34,7 +36,7 @@ endif
 TARGET  := gemu$(SUFFIX)
 BUILD   := build$(SUFFIX)
 .DEFAULT_GOAL := all
-TARGETS ?= chip8 mos
+TARGETS ?= chip8 mos x86
 GEMU    ?= gemu
 PYTHON  ?= python3
 DEFINES :=
@@ -43,6 +45,9 @@ ifneq ($(AUTOTEST),)
 DEFINES += -DGEMU_WII_AUTOTEST=$(AUTOTEST)
 ifneq ($(AUTOTEST_NETPLAY),)
 DEFINES += -DGEMU_WII_AUTOTEST_NETPLAY     # the netplay script (tests/autotest_wii.c)
+endif
+ifneq ($(AUTOTEST_SCRIPT),)                # another script, e.g. AUTOTEST_SCRIPT=ibm5150
+DEFINES += -DGEMU_WII_AUTOTEST_SCRIPT_$(shell echo $(AUTOTEST_SCRIPT) | tr a-z A-Z)
 endif
 BUILD   := build$(SUFFIX)-autotest
 TARGET  := gemu$(SUFFIX)-autotest
@@ -71,6 +76,7 @@ SRCS := src/main.c \
         core/src/wii.c core/src/video_wii.c core/src/input_wii.c \
         core/src/audio_wii.c core/src/audio_out_wii.c \
         core/src/menu_wii.c core/src/menubar_wii.c core/src/browser_wii.c \
+        core/src/monitor_wii.c core/src/util_wii.c core/src/sha256.c \
         vga/x86/cgafont8x8.c vga/multi/vgafont16.c
 DATA :=
 
@@ -87,7 +93,7 @@ UPSTREAM += core/include/gemu/netplay.h core/include/gemu/util.h \
 ifeq ($(PLATFORM),wii)
 DEFINES += -DGEMU_NETPLAY
 SRCS    += core/src/netplay.c core/src/netplay_kaillera.c core/src/netplay_lists.c \
-           core/src/net_wii.c core/src/netplay_wii.c core/src/sha256.c
+           core/src/net_wii.c core/src/netplay_wii.c
 # libogc declares htons in arpa/inet.h, not netinet/in.h; and a truncation
 # warning in upstream's code that can't happen (128-byte server names).
 $(BUILD)/core/src/netplay.o $(BUILD)/core/src/netplay_%.o: CFLAGS += -include arpa/inet.h -Wno-format-truncation
@@ -143,10 +149,78 @@ FROZEN   += hardware/mos/mos6502cfg.h hardware/mos/nes/nes.h \
 PATCHED  += vga/mos/rp2c02.c vga/mos/rp2c02.h
 endif
 
+# The IBM 5150: upstream's machine and devices verbatim, on upstream's core
+# machine framework (core/src/dev/).  The Wii supplies what the desktop
+# front end does: gemu/gemu_display.h (gemu_display_wii.c: TV, keyboards,
+# mouse, HOME menu), a monitor without a console (monitor_wii.c), the
+# device type registry (src/device_types_wii.c) and the ROM table
+# (tools/gen_romdb.py, as configure generates it).
+ifneq ($(filter x86,$(TARGETS)),)
+DEFINES  += -DHAVE_X86
+X86_UPSTREAM_SRCS := \
+            core/src/dev/device.c core/src/dev/line.c core/src/dev/option.c \
+            core/src/dev/parts.c core/src/dev/scheduler.c core/src/dev/screen.c \
+            core/src/dev/space.c core/src/dev/space_cache.c core/src/dev/state.c \
+            core/src/dev/stream.c core/src/drive.c \
+            hardware/romdb.c cpu/x86/i8086.c \
+            hardware/device/audio/pc_speaker.c \
+            hardware/device/controller/i8237.c hardware/device/controller/i8237_dev.c \
+            hardware/device/controller/i8255.c hardware/device/controller/i8255_dev.c \
+            hardware/device/controller/i8259.c hardware/device/controller/i8259_dev.c \
+            hardware/device/controller/i8259_state.c \
+            hardware/device/input/msmouse.c \
+            hardware/device/serial/ins8250.c hardware/device/serial/ins8250_dev.c \
+            hardware/device/serial/ins8250_state.c \
+            hardware/device/storage/ibm_hdc.c hardware/device/storage/ibm_hdc_dev.c \
+            hardware/device/storage/upd765.c hardware/device/storage/upd765_dev.c \
+            hardware/device/timer/i8253.c hardware/device/timer/i8253_dev.c \
+            hardware/device/timer/i8253_state.c hardware/device/timer/i8253_mon.c \
+            vga/x86/cga.c vga/x86/hercules.c vga/x86/mda.c vga/x86/mdafont8x14.c \
+            vga/x86/pc_video_dev.c \
+            hardware/machine/x86/machine_ibm5150.c
+SRCS     += $(X86_UPSTREAM_SRCS) src/x86_setup.c src/device_types_wii.c \
+            core/src/gemu_display_wii.c
+# Patched, marked "GEMU for Wii": space.c for a big-endian host, drive.c's
+# gemu_drive_reset_all (gemu/drive_wii.h); speed-ups, output bit-identical
+# to upstream's (make test-x86): the 8253 counts lazily, the 5150's bus
+# reads its BIOS before the video cards' windows.
+X86_PATCHED := core/src/dev/space.c core/src/drive.c \
+               hardware/device/timer/i8253.c hardware/device/timer/i8253_dev.c \
+               hardware/machine/x86/machine_ibm5150.c
+# (u128.h: 128-bit division by 32-bit digits on 32-bit hosts, as the Wii is.)
+PATCHED  += $(X86_PATCHED) hardware/device/timer/i8253.h core/include/gemu/dev/u128.h
+UPSTREAM += $(filter-out $(X86_PATCHED),$(X86_UPSTREAM_SRCS)) \
+            $(addprefix core/include/gemu/dev/,bench.h device.h line.h option.h \
+                registry.h scheduler.h screen.h space.h space_cache.h state.h \
+                stream.h) \
+            core/src/dev/dev_priv.h core/include/gemu/drive.h \
+            core/include/gemu/screendump.h hardware/romdb.h \
+            cpu/x86/i8086.h hardware/x86/ibm5150.h hardware/x86/x86.h \
+            hardware/device/audio/pc_speaker.h \
+            $(addprefix hardware/device/controller/,i8237.h i8237_dev.h i8255.h \
+                i8255_dev.h i8259.h i8259_dev.h i8259_state.h) \
+            hardware/device/input/msmouse.h \
+            $(addprefix hardware/device/serial/,ins8250.h ins8250_dev.h ins8250_state.h) \
+            $(addprefix hardware/device/storage/,ibm_hdc.h ibm_hdc_dev.h upd765.h upd765_dev.h) \
+            $(addprefix hardware/device/timer/,i8253_dev.h i8253_state.h) \
+            $(addprefix vga/x86/,cga.h hercules.h mda.h mdafont8x14.h pc_video_dev.h) \
+            data/machine/x86/ibm5150.xml
+# hardware/romdb.c includes generated/romdb.inc, the table of known ROMs.
+ROMDB_XML := data/machine/x86/ibm5150.xml
+$(BUILD)/generated/romdb.inc: $(ROMDB_XML) tools/gen_romdb.py
+	@mkdir -p $(dir $@)
+	@$(PYTHON) -I tools/gen_romdb.py $@ $(ROMDB_XML)
+$(BUILD)/hardware/romdb.o: $(BUILD)/generated/romdb.inc
+endif
+
 # Hot emulation cores (run per colour clock / per cycle): inline aggressively.
 # On the 2600 this is ~25% faster than plain -O2.
 HOT_SRCS := cpu/mos/mos6502.c vga/mos/tia.c audio/tia_sound.c \
-            vga/mos/rp2c02.c audio/apu2a03.c hardware/machine/mos/nes/nes_core.c
+            vga/mos/rp2c02.c audio/apu2a03.c hardware/machine/mos/nes/nes_core.c \
+            cpu/x86/i8086.c hardware/machine/x86/machine_ibm5150.c vga/x86/cga.c \
+            vga/x86/pc_video_dev.c hardware/device/timer/i8253.c \
+            hardware/device/storage/upd765.c hardware/device/serial/ins8250.c \
+            hardware/device/input/msmouse.c core/src/dev/scheduler.c core/src/dev/space.c
 $(addprefix $(BUILD)/,$(HOT_SRCS:.c=.o)): CFLAGS += -O3 -finline-limit=1000
 
 # Embedded data: data/.../foo.8o -> foo_8o[] / foo_8o_size, header foo_8o.h
@@ -162,8 +236,9 @@ INCLUDES := -Icore/include -Icpu -Ivga -Iaudio \
             -Ihardware/mos -Ihardware/mos/nes -Ihardware/mos/a2600 \
             -Ihardware/machine/chip8 -Ihardware/machine/mos \
             -Ihardware/machine/mos/nes -Ihardware/machine/mos/a2600 \
-            -Ivga/mos -Ivga/multi -Ivga/x86 -Icpu/chip8 -Icpu/mos -Isrc \
-            -Icompat -I$(BUILD)/data \
+            -Ihardware/x86 -Ihardware/machine/x86 \
+            -Ivga/mos -Ivga/multi -Ivga/x86 -Icpu/chip8 -Icpu/mos -Icpu/x86 -Isrc \
+            -Icompat -I$(BUILD)/data -I$(BUILD) \
             -I$(LIBOGC_INC) $(foreach d,$(PORTLIBS),-I$(d)/include)
 CFLAGS   := -O2 -g -Wall -Wextra -Wno-unused-parameter -std=gnu11 \
             $(MACHDEP) $(DEFINES) $(INCLUDES) -MMD -MP
@@ -171,7 +246,7 @@ LDFLAGS  := -g $(MACHDEP) -Wl,-Map,$(BUILD)/$(TARGET).map
 LIBDIRS  := -L$(LIBOGC_LIB) $(foreach d,$(PORTLIBS),-L$(d)/lib)
 LIBS     := -lfat -lasnd $(PLATLIBS) -logc -lm
 
-.PHONY: all package run clean check-upstream test-a26 test-nes FORCE
+.PHONY: all package run clean check-upstream test-a26 test-nes test-x86 FORCE
 
 all: $(TARGET).dol
 
@@ -296,6 +371,43 @@ test-nes:
 	    t1=$$(date +%s%N); $(NES_TEST)/ours "$$rom" $(NES_FRAMES) $(NES_TEST)/ours >/dev/null; \
 	    t2=$$(date +%s%N); \
 	    $(PYTHON) -I tools/a26_compare.py $(NES_TEST)/ref $(NES_TEST)/ours "$$n" || rc=1; \
+	    echo "     upstream $$(( (t1-t0)/1000000 )) ms, ours $$(( (t2-t1)/1000000 )) ms"; \
+	done; exit $$rc
+
+# ── IBM 5150 bit-exactness: our speed-ups vs upstream's sources (host build) ──
+# Boots DOS from a diskette (and from a fixed disk, if there's an image) on
+# both, typing the same keys (tests/x86_exact.c); every frame's picture, RAM
+# and registers and every audio sample must match.
+X86_TEST    := build-host/x86
+X86_ROMDIR  ?= roms/ibm5150/roms
+X86_BIOS    ?= $(X86_ROMDIR)/BIOS_IBM5150_27OCT82_1501476_U33.bin
+X86_BASIC   ?= $(or $(wildcard $(X86_ROMDIR)/ibm-basic-1.00.rom),-)
+X86_HDCROM  ?= $(or $(wildcard $(X86_ROMDIR)/5000059_reduced_for_2732_or_27C32.bin),-)
+X86_FLOPPY  ?= $(wildcard roms/ibm5150/DOS330-1.IMG)
+X86_HDD     ?= $(wildcard roms/ibm5150/HD10MB.IMG)
+X86_FRAMES  ?= 3000
+X86_CORE     = $(filter-out hardware/romdb.c,$(X86_UPSTREAM_SRCS)) core/src/sha256.c \
+               vga/x86/cgafont8x8.c
+X86_INC      = -Icore/include -Icpu -Ivga -Iaudio -Ihardware -Ihardware/machine \
+               -Ihardware/device -Iwindow -Ihardware/x86 -Ihardware/machine/x86 \
+               -Ivga/x86 -Icpu/x86 -Isrc
+X86_HOSTFLAGS = -O2 -w -std=gnu11 -DHAVE_X86 -Icompat -I$(X86_TEST)
+
+test-x86:
+	@test -d "$(GEMU)" || { echo "needs the upstream GEMU checkout in '$(GEMU)' (set GEMU=...)"; exit 1; }
+	@test -f "$(X86_BIOS)" || { echo "needs a 5150 BIOS: $(X86_BIOS) (set X86_BIOS=...)"; exit 1; }
+	@test -n "$(X86_FLOPPY)$(X86_HDD)" || { echo "needs a DOS disk: X86_FLOPPY=... or X86_HDD=..."; exit 1; }
+	@mkdir -p $(X86_TEST)
+	@$(HOSTCC) $(X86_HOSTFLAGS) $(subst -I,-I$(GEMU)/,$(X86_INC)) tests/x86_exact.c \
+	    $(addprefix $(GEMU)/,$(X86_CORE)) src/device_types_wii.c -lm -o $(X86_TEST)/ref
+	@$(HOSTCC) $(X86_HOSTFLAGS) $(X86_INC) tests/x86_exact.c \
+	    $(X86_CORE) src/device_types_wii.c -lm -o $(X86_TEST)/ours
+	@rc=0; for disk in $(if $(X86_FLOPPY),floppy) $(if $(X86_HDD),hdd); do \
+	    if [ $$disk = floppy ]; then a="$(X86_FLOPPY) -"; else a="- $(X86_HDD)"; fi; \
+	    t0=$$(date +%s%N); $(X86_TEST)/ref  $(X86_BIOS) $(X86_BASIC) $(X86_HDCROM) $$a $(X86_FRAMES) $(X86_TEST)/ref-$$disk  >/dev/null 2>&1; \
+	    t1=$$(date +%s%N); $(X86_TEST)/ours $(X86_BIOS) $(X86_BASIC) $(X86_HDCROM) $$a $(X86_FRAMES) $(X86_TEST)/ours-$$disk >/dev/null 2>&1; \
+	    t2=$$(date +%s%N); \
+	    $(PYTHON) -I tools/a26_compare.py $(X86_TEST)/ref-$$disk $(X86_TEST)/ours-$$disk "5150 $$disk boot" || rc=1; \
 	    echo "     upstream $$(( (t1-t0)/1000000 )) ms, ours $$(( (t2-t1)/1000000 )) ms"; \
 	done; exit $$rc
 

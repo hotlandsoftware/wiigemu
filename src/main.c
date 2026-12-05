@@ -24,6 +24,9 @@ extern const WiiMachine chip8_wii_machine;
 extern const WiiMachine atari2600_wii_machine;
 extern const WiiMachine nes_wii_machine;
 #endif
+#ifdef HAVE_X86
+extern const WiiMachine ibm5150_wii_machine;
+#endif
 
 static const WiiMachine *const registry[] = {
 #ifdef HAVE_CHIP8
@@ -32,6 +35,9 @@ static const WiiMachine *const registry[] = {
 #ifdef HAVE_MOS
     &atari2600_wii_machine,
     &nes_wii_machine,
+#endif
+#ifdef HAVE_X86
+    &ibm5150_wii_machine,
 #endif
 };
 #define N_MACHINES ((int)(sizeof(registry) / sizeof(registry[0])))

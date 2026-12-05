@@ -43,6 +43,20 @@ WiiInput wii_input_poll(bool game);
  * press that chose a menu item must not reach the game). */
 void wii_input_flush(void);
 
+/*
+ * A pointing device for machines with a mouse, from the last poll: Wii
+ * Remote 1's IR pointer (on_screen, x/y in canvas pixels; buttons B and A
+ * while it points at the screen), and the GameCube pad 1's C stick as
+ * relative motion (dx/dy, canvas pixels this frame; buttons R and L).
+ */
+typedef struct {
+    bool on_screen;      /* Wii Remote pointing at the screen */
+    int  x, y;           /* where, when on_screen */
+    int  dx, dy;         /* relative motion (C stick) */
+    bool left, right;    /* buttons held */
+} WiiPointer;
+WiiPointer wii_input_pointer(void);
+
 #ifdef GEMU_WII_AUTOTEST
 /* tests/autotest_wii.c: the script as raw buttons of Wii Remote 1 (WPAD_*),
  * or on the GameCube of pad 1 (PAD_*). */

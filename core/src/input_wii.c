@@ -1,4 +1,5 @@
 #include "gemu/input_wii.h"
+#include "gemu/video_wii.h"
 
 #include <gccore.h>
 #ifdef HW_RVL
@@ -21,6 +22,8 @@ static void on_power(void)            { wii_input_power_requested = true; }
 static void on_wpad_power(s32 chan)   { (void)chan; wii_input_power_requested = true; }
 #endif
 
+static WiiPointer pointer;
+
 void wii_input_init(void)
 {
     PAD_Init();
@@ -29,7 +32,42 @@ void wii_input_init(void)
     WPAD_Init();
     SYS_SetPowerCallback(on_power);
     WPAD_SetPowerButtonCallback(on_wpad_power);
+    /* The IR pointer, for machines with a mouse (wii_input_pointer). */
+    WPAD_SetDataFormat(WPAD_CHAN_0, WPAD_FMT_BTNS_ACC_IR);
 #endif
+}
+
+WiiPointer wii_input_pointer(void) { return pointer; }
+
+/* After a scan: Wii Remote 1's IR pointer and the GameCube pad 1's C stick. */
+static void read_pointer(void)
+{
+    WiiPointer p = {0};
+#ifdef HW_RVL
+
+    static int vres_w, vres_h;
+    if (vres_w != wii_video_width() || vres_h != wii_video_height()) {
+        vres_w = wii_video_width(); vres_h = wii_video_height();
+        WPAD_SetVRes(WPAD_CHAN_0, vres_w, vres_h);
+    }
+    ir_t ir;
+    WPAD_IR(WPAD_CHAN_0, &ir);
+    if (ir.valid) {
+        uint32_t w = WPAD_ButtonsHeld(WPAD_CHAN_0);
+        p.on_screen = true;
+        p.x = (int)ir.x; p.y = (int)ir.y;
+        p.left = (w & WPAD_BUTTON_B) != 0;
+        p.right = (w & WPAD_BUTTON_A) != 0;
+    }
+#endif
+    /* C stick: a dead zone, then up to ~8 pixels a frame */
+    int cx = PAD_SubStickX(0), cy = PAD_SubStickY(0);
+    if (cx > 12 || cx < -12) p.dx = cx / 12;
+    if (cy > 12 || cy < -12) p.dy = -cy / 12;
+    uint32_t pad = PAD_ButtonsHeld(0);
+    if (pad & PAD_TRIGGER_R) p.left = true;
+    if (pad & PAD_TRIGGER_L) p.right = true;
+    pointer = p;
 }
 
 #ifdef HW_RVL
@@ -101,6 +139,7 @@ WiiInput wii_input_poll(bool game)
 #ifdef HW_RVL
     WPAD_ScanPads();
 #endif
+    read_pointer();
 
     uint32_t held = 0, port[WII_INPUT_PORTS];
     for (int c = 0; c < WII_INPUT_PORTS; c++) {

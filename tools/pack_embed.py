@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Pack a <machine>/<file> tree into one blob for the embed: device
 (core/src/embed_fs.c), which lists it as embed:/gemu/<machine>/<file>.
+Files in folders below a machine's (the IBM 5150's roms/) go in its folder
+too: the embed: device is one level deep, and the 5150 looks for its ROMs
+there as well.
 
     tools/pack_embed.py DIR OUT
 
@@ -21,10 +24,14 @@ def main():
         d = os.path.join(root, m)
         if not os.path.isdir(d):
             continue
-        for f in sorted(os.listdir(d)):
-            p = os.path.join(d, f)
-            if os.path.isfile(p) and not f.startswith("."):
-                files.append((f"gemu/{m}/{f}".encode(), open(p, "rb").read()))
+        seen = set()
+        for sub, dirs, names in sorted(os.walk(d)):
+            dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+            for f in sorted(names):
+                if f.startswith(".") or f in seen:
+                    continue
+                seen.add(f)
+                files.append((f"gemu/{m}/{f}".encode(), open(os.path.join(sub, f), "rb").read()))
 
     head = 8 + 12 * len(files)
     names = b"".join(n + b"\0" for n, _ in files)

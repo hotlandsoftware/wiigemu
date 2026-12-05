@@ -29,7 +29,36 @@
 #include <wiiuse/wpad.h>
 #endif
 
-#ifdef GEMU_WII_AUTOTEST_NETPLAY
+#if defined(GEMU_WII_AUTOTEST_SCRIPT_IBM5150)
+/*
+ * The IBM PC 5150 (make AUTOTEST_SCRIPT=ibm5150; tools/run-dolphin.sh
+ * --script=ibm5150 roms/ibm5150, which stages its ROMs and DOS330-1.IMG):
+ * from the home screen pick it, boot DOS 3.30 from drive A:, Enter at the
+ * date and time prompts, then type DIR on the on-screen keyboard and Enter.
+ * Freeze points: 120 POST, 1600 date prompt, 1900 A> prompt, 2000 keyboard,
+ * 2200 DIR listing.
+ */
+static const struct { int frame, len; uint32_t btn; } autotest_script[] = {
+    {  20, 2, WII_BTN_DOWN }, {  30, 2, WII_BTN_DOWN },     /* home: -> IBM PC 5150  */
+    {  50, 2, WII_BTN_ACCEPT },                             /* disk list             */
+    {  80, 2, WII_BTN_DOWN }, {  90, 2, WII_BTN_ACCEPT },   /* DOS330-1.IMG: boot    */
+    { 1700, 4, WII_BTN_ACCEPT },                            /* Enter: date           */
+    { 1800, 4, WII_BTN_ACCEPT },                            /* Enter: time           */
+    { 1900, 2, WII_BTN_KEYPAD },                            /* on-screen keyboard    */
+    { 1920, 2, WII_BTN_RIGHT }, { 1925, 2, WII_BTN_RIGHT }, /* A -> D                */
+    { 1930, 2, WII_BTN_ACCEPT },                            /* d                     */
+    { 1940, 2, WII_BTN_UP },                                /* D -> E (row above)    */
+    { 1945, 2, WII_BTN_RIGHT }, { 1950, 2, WII_BTN_RIGHT }, /* E -> I                */
+    { 1955, 2, WII_BTN_RIGHT }, { 1960, 2, WII_BTN_RIGHT },
+    { 1965, 2, WII_BTN_RIGHT },
+    { 1970, 2, WII_BTN_ACCEPT },                            /* i                     */
+    { 1975, 2, WII_BTN_LEFT }, { 1980, 2, WII_BTN_LEFT },   /* I -> R                */
+    { 1985, 2, WII_BTN_LEFT }, { 1990, 2, WII_BTN_LEFT },
+    { 1995, 2, WII_BTN_ACCEPT },                            /* r                     */
+    { 2010, 2, WII_BTN_BACK },                              /* keyboard away         */
+    { 2030, 4, WII_BTN_ACCEPT },                            /* Enter: DIR            */
+};
+#elif defined(GEMU_WII_AUTOTEST_NETPLAY)
 /*
  * Netplay (make AUTOTEST_NETPLAY=1; tools/run-dolphin.sh --netplay=HOST:PORT,
  * which puts that server in netplay.ini): load smb.nes, HOME > Netplay >
@@ -42,6 +71,7 @@
  */
 static const struct { int frame, len; uint32_t btn; } autotest_script[] = {
     {  20, 2, WII_BTN_DOWN }, {  30, 2, WII_BTN_DOWN },     /* home: -> NES          */
+    {  40, 2, WII_BTN_DOWN },
     {  50, 2, WII_BTN_ACCEPT },                             /* ROM list              */
     {  80, 2, WII_BTN_DOWN }, {  90, 2, WII_BTN_ACCEPT },   /* 2nd entry: smb.nes    */
     { 150, 2, WII_BTN_PAUSE },                              /* HOME                  */
@@ -115,6 +145,7 @@ static const struct { int frame, len; uint32_t btn; } autotest_script[] = {
     { 1820, 2, WII_BTN_BACK },                              /* home                  */
     /* NES (smb.nes if staged: run-dolphin.sh --autotest roms/nes/smb.nes) */
     { 1850, 2, WII_BTN_DOWN }, { 1860, 2, WII_BTN_DOWN },   /* home: -> NES          */
+    { 1870, 2, WII_BTN_DOWN },
     { 1880, 2, WII_BTN_ACCEPT },                            /* ROM list              */
     { 1910, 2, WII_BTN_DOWN }, { 1920, 2, WII_BTN_ACCEPT }, /* 2nd entry: smb.nes    */
     { 2050, 4, WII_BTN_PLUS },                              /* + : Start             */

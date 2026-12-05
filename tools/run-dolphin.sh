@@ -4,8 +4,10 @@
 #   tools/run-dolphin.sh [options] [ROM...]
 #
 #   ROM...            copy these ROMs onto the emulated SD card first
-#                     (sd/gemu/<machine>/, machine chosen by extension);
-#                     everything in roms/ (or roms/<machine>/) is copied too
+#                     (sd/gemu/<machine>/, machine chosen by extension; a
+#                     file or folder under roms/ keeps its place, e.g.
+#                     roms/ibm5150/roms/ -> gemu/ibm5150/roms/); everything
+#                     in roms/ (roms/<machine>/... as it is) is copied too
 #   --no-build        don't run make
 #   --gc              the GameCube build (gemu-gc.dol).  Dolphin has no GC SD
 #                     adapter, so the staged SD tree's gemu/ is baked into the
@@ -26,6 +28,9 @@
 #                     game and start it a few seconds later - have a second
 #                     player join meanwhile (tools/kaillera_test_server.py
 #                     is a local server)
+#   --script=NAME     autotest with another script of tests/autotest_wii.c,
+#                     e.g. ibm5150 (boot DOS from roms/ibm5150/DOS330-1.IMG:
+#                     --script=ibm5150 roms/ibm5150)
 #
 # Normal runs use a repo-local Dolphin profile (.dolphin/) whose controller
 # mappings are copied from your own Dolphin config on every run, with the
@@ -43,7 +48,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 HBC_TITLE=000100014C554C5A          # "LULZ", the Homebrew Channel
 HBC_DIR=title/00010001/4c554c5a
 
-build=1 autotest= seconds=40 hbc= gc= netplay= roms=()
+build=1 autotest= seconds=40 hbc= gc= netplay= script= roms=()
 for arg in "$@"; do
     case $arg in
         --no-build)    build= ;;
@@ -53,7 +58,8 @@ for arg in "$@"; do
         --autotest=*)  autotest=${arg#*=} ;;
         --seconds=*)   seconds=${arg#*=} ;;
         --netplay=*)   netplay=${arg#*=}; autotest=${autotest:-1} ;;
-        -h|--help)     sed -n '2,30s/^# \{0,1\}//p' "$0"; exit 0 ;;
+        --script=*)    script=${arg#*=}; autotest=${autotest:-1} ;;
+        -h|--help)     sed -n '2,/^set -e/s/^# \{0,1\}//p' "$0"; exit 0 ;;
         -*)            echo "unknown option: $arg" >&2; exit 2 ;;
         *)             roms+=("$arg") ;;
     esac
@@ -134,8 +140,33 @@ machine_for() {   # ROM file -> machine folder name
         *.ch8|*.c8|*.chip8|*.8o) echo chip8 ;;
         *.a26) echo atari2600 ;;
         *.nes|*.nesstate) echo nes ;;
+        *.img|*.ima|*.dsk|*.vfd|*.flp|*.hdd|*.hdf) echo ibm5150 ;;
         *) return 1 ;;
     esac
+}
+
+# stage FILE|DIR: onto the SD card.  Under roms/ it keeps its place there
+# (roms/ibm5150/roms/x.bin -> gemu/ibm5150/roms/x.bin); elsewhere a file
+# goes by extension.  Prints how many files.
+stage() {
+    local src=$1 abs rel n=0 f
+    abs=$(cd "$(dirname "$src")" && pwd)/$(basename "$src")
+    rel=${abs#"$ROOT/roms/"}
+    if [ "$rel" != "$abs" ] && [[ $rel == */* || -d $abs ]]; then
+        if [ -d "$abs" ]; then
+            while IFS= read -r -d '' f; do
+                mkdir -p "$sd/gemu/$(dirname "${f#"$ROOT/roms/"}")"
+                cp "$f" "$sd/gemu/${f#"$ROOT/roms/"}"; n=$((n + 1))
+            done < <(find "$abs" -type f ! -name '.*' -print0)
+        else
+            mkdir -p "$sd/gemu/$(dirname "$rel")" && cp "$abs" "$sd/gemu/$rel"; n=1
+        fi
+    else
+        local m
+        m=$(machine_for "$abs") || { echo "no machine for $src" >&2; exit 1; }
+        mkdir -p "$sd/gemu/$m" && cp "$abs" "$sd/gemu/$m/"; n=1
+    fi
+    echo "$n"
 }
 
 # ── Build ────────────────────────────────────────────────────────────────────
@@ -155,6 +186,7 @@ build_dol() {   # GameCube: after staging, since the SD tree goes into the DOL
     local mk=(make -C "$ROOT" --no-print-directory PYTHON="$PYTHON")
     [ -n "$gc" ] && mk+=(PLATFORM=gc EMBED="$sd/gemu")
     [ -n "$netplay" ] && mk+=(AUTOTEST_NETPLAY=1)
+    [ -n "$script" ] && mk+=(AUTOTEST_SCRIPT="$script")
     if [ -n "$autotest" ]; then
         rm -rf "$ROOT/build$sfx-autotest/core" "$ROOT/build$sfx-autotest/hardware" \
                "$ROOT/build$sfx-autotest/tests"   # AUTOTEST=N is baked in
@@ -178,19 +210,19 @@ fi
 [ -d "$ROOT/dist/apps/gemu" ] && cp "$ROOT"/dist/apps/gemu/* "$sd/apps/gemu/"
 [ -n "$netplay" ] && printf 'user=wii\nconn=3\nserver=%s\n' "$netplay" > "$sd/gemu/netplay.ini"
 for rom in "${roms[@]}"; do
-    m=$(machine_for "$rom") || { echo "no machine for $rom" >&2; exit 1; }
-    mkdir -p "$sd/gemu/$m" && cp "$rom" "$sd/gemu/$m/"
+    [ -e "$rom" ] || { echo "$rom: no such file" >&2; exit 1; }
+    stage "$rom" >/dev/null
 done
 # Normal runs also stage the repo's roms/ folder (gitignored): files directly
-# in roms/ go by extension, roms/<machine>/ as is.
+# in roms/ go by extension, roms/<machine>/... as they are.
 if [ -z "$autotest" ] && [ -d "$ROOT/roms" ]; then
-    while IFS= read -r -d '' rom; do
-        rel=${rom#"$ROOT/roms/"}
-        if [[ $rel == */* ]]; then m=${rel%%/*}; else m=$(machine_for "$rom") || continue; fi
-        mkdir -p "$sd/gemu/$m" && cp "$rom" "$sd/gemu/$m/"
-        staged=$((${staged:-0} + 1))
-    done < <(find "$ROOT/roms" -type f ! -name '.*' -print0)
-    [ -n "${staged:-}" ] && echo "Staged $staged ROM(s) from roms/"
+    staged=0
+    for f in "$ROOT"/roms/*; do
+        [ -e "$f" ] || continue
+        if [ -f "$f" ] && ! machine_for "$f" >/dev/null; then continue; fi
+        staged=$((staged + $(stage "$f")))
+    done
+    [ "$staged" -gt 0 ] && echo "Staged $staged ROM(s) from roms/"
 fi
 [ -n "$gc" ] && build_dol
 [ -f "$dol" ] || { echo "$dol missing (build first)" >&2; exit 1; }
@@ -237,6 +269,8 @@ else
     set_ini "$cfg/WiimoteNew.ini" Wiimote1 "Options/Sideways Wiimote" True
     # GameCube controller 1 plugged in (6 = standard controller)
     [ -n "$gc" ] && set_ini "$cfg/Dolphin.ini" Core SIDevice0 6
+    # Wii: an emulated USB keyboard (your PC's keyboard), for the IBM 5150
+    [ -z "$gc" ] && set_ini "$cfg/Dolphin.ini" Core WiiKeyboard True
 fi
 
 # ── Run ──────────────────────────────────────────────────────────────────────
