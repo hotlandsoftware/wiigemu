@@ -180,15 +180,12 @@ X86_UPSTREAM_SRCS := \
             hardware/machine/x86/machine_ibm5150.c
 SRCS     += $(X86_UPSTREAM_SRCS) src/x86_setup.c src/device_types_wii.c \
             core/src/gemu_display_wii.c
-# Patched, marked "GEMU for Wii": space.c for a big-endian host, drive.c's
-# gemu_drive_reset_all (gemu/drive_wii.h); speed-ups, output bit-identical
-# to upstream's (make test-x86): the 8253 counts lazily, the 5150's bus
-# reads its BIOS before the video cards' windows.
-X86_PATCHED := core/src/dev/space.c core/src/drive.c \
-               hardware/device/timer/i8253.c hardware/device/timer/i8253_dev.c \
-               hardware/machine/x86/machine_ibm5150.c
+# Patched, marked "GEMU for Wii": space.c, for a big-endian host; drive.c's gemu_drive_reset_all (gemu/drive_wii.h).
+# The 5150's speed-ups are upstream's (make test-x86 GEMU=<a checkout from
+# before them> checks them).
+X86_PATCHED := core/src/dev/space.c core/src/drive.c
 # (u128.h: 128-bit division by 32-bit digits on 32-bit hosts, as the Wii is.)
-PATCHED  += $(X86_PATCHED) hardware/device/timer/i8253.h core/include/gemu/dev/u128.h
+PATCHED  += $(X86_PATCHED) core/include/gemu/dev/u128.h
 UPSTREAM += $(filter-out $(X86_PATCHED),$(X86_UPSTREAM_SRCS)) \
             $(addprefix core/include/gemu/dev/,bench.h device.h line.h option.h \
                 registry.h scheduler.h screen.h space.h space_cache.h state.h \
@@ -202,7 +199,7 @@ UPSTREAM += $(filter-out $(X86_PATCHED),$(X86_UPSTREAM_SRCS)) \
             hardware/device/input/msmouse.h \
             $(addprefix hardware/device/serial/,ins8250.h ins8250_dev.h ins8250_state.h) \
             $(addprefix hardware/device/storage/,ibm_hdc.h ibm_hdc_dev.h upd765.h upd765_dev.h) \
-            $(addprefix hardware/device/timer/,i8253_dev.h i8253_state.h) \
+            $(addprefix hardware/device/timer/,i8253.h i8253_dev.h i8253_state.h) \
             $(addprefix vga/x86/,cga.h hercules.h mda.h mdafont8x14.h pc_video_dev.h) \
             data/machine/x86/ibm5150.xml
 # hardware/romdb.c includes generated/romdb.inc, the table of known ROMs.
@@ -220,7 +217,8 @@ HOT_SRCS := cpu/mos/mos6502.c vga/mos/tia.c audio/tia_sound.c \
             cpu/x86/i8086.c hardware/machine/x86/machine_ibm5150.c vga/x86/cga.c \
             vga/x86/pc_video_dev.c hardware/device/timer/i8253.c \
             hardware/device/storage/upd765.c hardware/device/serial/ins8250.c \
-            hardware/device/input/msmouse.c core/src/dev/scheduler.c core/src/dev/space.c
+            hardware/device/input/msmouse.c core/src/dev/scheduler.c core/src/dev/space.c \
+            vga/x86/mda.c vga/x86/hercules.c core/src/gemu_display_wii.c
 $(addprefix $(BUILD)/,$(HOT_SRCS:.c=.o)): CFLAGS += -O3 -finline-limit=1000
 
 # Embedded data: data/.../foo.8o -> foo_8o[] / foo_8o_size, header foo_8o.h

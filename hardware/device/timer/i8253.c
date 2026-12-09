@@ -11,9 +11,11 @@ static void set_out(I8253 *p, unsigned idx, bool level) {
 void i8253_reset(I8253 *p) {
     void (*cb)(void *, unsigned, bool) = p->out_changed;
     void *ud = p->ud;
+    uint8_t independent = p->independent;
     memset(p, 0, sizeof *p);
     p->out_changed = cb;
     p->ud = ud;
+    p->independent = independent;
     for (int i = 0; i < 3; i++) {
         p->ch[i].rw_mode = 3;
         p->ch[i].gate = true;
@@ -47,7 +49,6 @@ static void count_written(I8253 *p, unsigned idx) {
 }
 
 void i8253_io_write(I8253 *p, uint16_t port, uint8_t val) {
-    i8253_sync(p);                /* GEMU for Wii */
     if ((port & 3) == 3) {
         unsigned sel = (val >> 6) & 3;
         if (sel == 3) return;     /* read-back is an 8254 command */
@@ -90,7 +91,6 @@ void i8253_io_write(I8253 *p, uint16_t port, uint8_t val) {
 }
 
 uint8_t i8253_io_read(I8253 *p, uint16_t port) {
-    i8253_sync(p);                /* GEMU for Wii */
     if ((port & 3) == 3) return 0xFF;
     I8253Channel *c = &p->ch[port & 3];
     uint16_t v = c->latched ? c->latched_value : c->count;
@@ -113,7 +113,6 @@ uint8_t i8253_io_read(I8253 *p, uint16_t port) {
 }
 
 void i8253_set_gate(I8253 *p, unsigned idx, bool level) {
-    i8253_sync(p);                /* GEMU for Wii */
     I8253Channel *c = &p->ch[idx];
     if (level && !c->gate) c->trigger = true;
     c->gate = level;
@@ -121,10 +120,7 @@ void i8253_set_gate(I8253 *p, unsigned idx, bool level) {
     if (!level && (c->mode == 2 || c->mode == 3)) set_out(p, idx, true);
 }
 
-bool i8253_out(const I8253 *p, unsigned idx) {
-    i8253_sync((I8253 *)p);       /* GEMU for Wii: what's owed isn't state the caller sees */
-    return p->ch[idx].out;
-}
+bool i8253_out(const I8253 *p, unsigned idx) { return p->ch[idx].out; }
 
 /* Load the counting element from the count register; mode 3 loads an
  * even value so that it can count down by two. */
@@ -211,99 +207,70 @@ static inline __attribute__((always_inline)) void clock_channel(I8253 *p, unsign
     }
 }
 
-/* GEMU for Wii: the clocks a channel can take that only count - nothing
- * pending, the output not changing - so they're done in one subtraction:
- * 0 when the next clock does more than that, UINT32_MAX when its clocks
- * change nothing at all (stopped, or its gate low). */
-static uint32_t quiet_clocks(const I8253Channel *c) {
+/* PIT clocks from now that would only count channel idx down (or leave it
+ * alone altogether: UINT32_MAX) - none of them changes its output, loads a
+ * count or clears a flag.  The clock after them does something. */
+static uint32_t quiet(const I8253Channel *c) {
     if (c->trigger || c->strobe) return 0;
     switch (c->mode) {
     case 0: case 4:
         if (c->load_pending) return 0;
         if (!c->counting || !c->gate) return UINT32_MAX;
-        return (uint16_t)(c->count - 1);              /* until it reaches 0 */
+        return c->count ? c->count - 1u : 0xFFFFu;          /* to 0 */
     case 1: case 5:
         if (!c->counting) return UINT32_MAX;
-        return (uint16_t)(c->count - 1);
+        return c->count ? c->count - 1u : 0xFFFFu;          /* to 0 */
     case 2:
         if (c->load_pending) return 0;
         if (!c->counting || !c->gate) return UINT32_MAX;
-        return c->count >= 2 ? c->count - 2u : c->count == 0 ? 0xFFFEu : 0;   /* until 1 */
+        return c->count >= 2 ? c->count - 2u : c->count ? 0u : 0xFFFEu;   /* to 1 */
     case 3:
         if (c->load_pending) return 0;
         if (!c->counting || !c->gate) return UINT32_MAX;
-        if (c->count & 1) return 0;                   /* (loads are even) */
-        return (c->count ? c->count / 2u : 0x8000u) - 1;   /* until 0, by twos */
+        if (c->count & 1) return 0;                        /* (load() keeps it even) */
+        return c->count ? c->count / 2u - 1u : 0x7FFFu;     /* to 0, by twos */
     }
     return 0;
 }
 
-/* GEMU for Wii: n clocks of one channel, the same as n clock_channel()
- * calls: the quiet stretches in one go.  The channels don't affect each
- * other within a tick, so each can run its clocks in turn; all their
- * output callbacks still happen within the one i8253_tick() call, as
- * before. */
-static void run_channel(I8253 *p, unsigned idx, uint32_t n) {
-    I8253Channel *c = &p->ch[idx];
-    while (n) {
-        uint32_t k = quiet_clocks(c);
-        if (k) {
-            if (k == UINT32_MAX) return;
-            if (k > n) k = n;
-            c->count = (uint16_t)(c->count - (c->mode == 3 ? 2 * k : k));
-            n -= k;
-            if (!n) return;
+uint32_t i8253_quiet(const I8253 *p, unsigned mask) {
+    uint32_t q = UINT32_MAX;
+    for (unsigned i = 0; i < 3; i++)
+        if (mask & (1u << i)) {
+            uint32_t qi = quiet(&p->ch[i]);
+            if (qi < q) q = qi;
         }
-        clock_channel(p, idx);
-        n--;
-    }
+    return q;
 }
 
-/* GEMU for Wii: n clocks of every channel.  A channel whose quiet[] covers
- * them only counts; the others run clock by clock where they must
- * (run_channel) and work their quiet[] out again. */
-static void run_all(I8253 *p, uint32_t n) {
-    uint32_t room = UINT32_MAX;
+/* n of those clocks at once, for the channels in mask: the counting is all
+ * they'd do. */
+static void skip(I8253 *p, unsigned mask, uint32_t n) {
     for (unsigned i = 0; i < 3; i++) {
-        uint32_t q = p->quiet[i];
-        if (q != UINT32_MAX) {                   /* (a stopped channel stays so) */
-            if (n <= q) {
-                I8253Channel *c = &p->ch[i];
-                c->count = (uint16_t)(c->count - (c->mode == 3 ? 2 * n : n));
-                q -= n;
-            } else {
-                run_channel(p, i, n);
-                q = quiet_clocks(&p->ch[i]);
-            }
-            p->quiet[i] = q;
-        }
-        if (p->quiet[i] < room) room = p->quiet[i];
+        I8253Channel *c = &p->ch[i];
+        if (!(mask & (1u << i)) || quiet(c) == UINT32_MAX) continue;
+        c->count = (uint16_t)(c->count - (c->mode == 3 ? 2u * n : n));
     }
-    p->room = room;
 }
 
-/* GEMU for Wii: clocks that only count are owed instead of run (the PC
- * clocks the PIT after every instruction, a few clocks at a time); the
- * owed ones run in the call that reaches a clock doing more - an output
- * change, a reload - so every output callback happens in the same call as
- * before - or when something reads or changes the PIT (i8253_sync). */
 void i8253_tick(I8253 *p, uint32_t ticks) {
-    if ((uint64_t)p->lazy + ticks <= p->room) {
-        p->lazy += ticks;
-        return;
+    unsigned rest = 7u & ~(unsigned)p->independent;
+    for (unsigned i = 0; i < 3; i++) {
+        if (rest & (1u << i)) continue;
+        for (uint32_t n = ticks; n;) {   /* channel i on its own */
+            uint32_t q = quiet(&p->ch[i]);
+            if (q >= n) { skip(p, 1u << i, n); break; }
+            if (q) { skip(p, 1u << i, q); n -= q; }
+            clock_channel(p, i);
+            n--;
+        }
     }
-    uint32_t n = p->lazy + ticks;
-    p->lazy = 0;
-    run_all(p, n);
-}
-
-void i8253_sync(I8253 *p) {
-    if (p->lazy) {
-        uint32_t n = p->lazy;
-        p->lazy = 0;
-        run_all(p, n);                           /* all quiet: just counting */
+    while (ticks) {   /* the rest a clock at a time, where any does more than count */
+        uint32_t q = i8253_quiet(p, rest);
+        if (q >= ticks) { skip(p, rest, ticks); return; }
+        if (q) { skip(p, rest, q); ticks -= q; }
+        for (unsigned i = 0; i < 3; i++)
+            if (rest & (1u << i)) clock_channel(p, i);
+        ticks--;
     }
-    /* the caller may change a channel: work everything out again */
-    p->quiet[0] = p->quiet[1] = p->quiet[2] = 0;
-    p->room = 0;
 }

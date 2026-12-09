@@ -25,7 +25,6 @@ static WiiExit chip8_run(const char *rom_path)
     const bool is_8o = is_octo_source(rom_path);
     Chip8Config cfg = {
         .rom_path = rom_path,
-        .mem_size = CHIP8_MEM_SIZE,
         .cpu_hz   = is_8o ? CHIP8_DEFAULT_CPF_8O : CHIP8_DEFAULT_CPF,
         .machine  = CHIP8_MACHINE_GENERIC,
         .fg_argb  = is_8o ? 0xFFFFCC00u : 0xFFFFFFFFu,   /* Octo yellow / white */

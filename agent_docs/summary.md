@@ -16,7 +16,7 @@ tools/run-dolphin.sh       # build + start Dolphin (repo-local profile .dolphin/
 tools/run-dolphin.sh --autotest[=N]   # scripted run, frame -> build-autotest/dolphin/last-frame.png
 tools/run-dolphin.sh --script=ibm5150 --autotest=N roms/ibm5150   # the 5150's own script
 make check-upstream GEMU=../gemu      # verbatim files still identical to upstream?
-make test-x86 GEMU=../gemu            # 5150 speed-ups bit-exact (host gcc; MSYS2 MINGW64)
+make test-x86 GEMU=../gemu            # 5150 bit-exact vs upstream (host gcc; MSYS2 MINGW64)
 ```
 On Windows: MSYS2 with devkitPro (tools/install-devkitpro.sh), and
 tools\run-dolphin.cmd from PowerShell.  GameCube autotests dump no frames in
@@ -94,9 +94,8 @@ Copied verbatim from GEMU, listed in `UPSTREAM` in the Makefile;
 for the NES `audio/apu2a03.*`, `hardware/{mos,machine/mos}/nes/nes_pins.*`,
 `hardware/device/storage/fds.h`, `window/hex_editor.h`. Fix bugs upstream and re-copy.
 `PATCHED` (`vga/mos/rp2c02.*`; for the 5150 `core/src/dev/space.c`,
-`core/src/drive.c`, `core/include/gemu/dev/u128.h`, `hardware/device/timer/
-i8253.{c,h}`, `i8253_dev.c`, `machine_ibm5150.c` - see Machine notes) carry
-marked "GEMU for Wii" changes;
+`core/src/drive.c`, `core/include/gemu/dev/u128.h`, `vga/x86/{cga,mda}.c` -
+see Machine notes) carry marked "GEMU for Wii" changes;
 check-upstream counts their changed lines.  `FROZEN`
 (`hardware/mos/mos6502cfg.h`, `hardware/mos/nes/nes.h`,
 `hardware/device/cart/nes_boards.{c,h}`) are upstream's at 3b87d8bf4274, from
@@ -233,18 +232,34 @@ Wii-specific code goes in `*_wii.c` / `*_wii.h`, `hardware/machine/`, `src/`.
   (configure's registry table, cut down), `tools/gen_romdb.py`
   (generated/romdb.inc).  `gemu_drive_reset_all()` (drive.c, PATCHED) empties
   the drive table between runs; the GameCube's embed: disks are snapshot=on.
-  Speed (Dolphin, Wii; budget 16.7 ms): was 21 ms machine + 5 ms draw, 30 fps;
-  now DOS idle ~8 ms + draw 3-4 ms, POST ~10.7 ms, 60 fps.  PATCHED, exact
-  (`make test-x86`: DOS from floppy and fixed disk, keys, mouse; every frame's
-  picture + RAM + registers, every sample): space.c (big-endian host),
-  i8253 lazy (clocks that only count are owed; `quiet[]`, `room`;
-  `i8253_sync` before reads/writes, pre_save/post_load), the 5150's bus
-  reads its BIOS first, u128.h divides by 32-bit digits on 32-bit hosts
-  (the mixer's per-sample muldiv was ~3 ms on the Wii's software 128-bit
-  division).  Left: the serial port polls the mouse every instruction (~9%
-  on the host profile).  Profiling: build the core on the host (the sampler
-  approach - a thread suspending the main one, RIP histogram - works where
-  MinGW's gprof doesn't).
+  Speed: upstream's (7849e4b, a3bc97f): the chips caught up in batches
+  between port accesses (`catch_up`, `quiet_clocks`), the CPU reading plain
+  memory pages directly (`read_page`/`write_page`), the serial mouse polled
+  only when it has a byte (`msmouse_rx_ready`), and the picture drawn as
+  palette indices (`cga/mda/hercules_render_px`) only when it changed.  The
+  Wii backend draws indexed frames straight to the XFB through a pixel-pair
+  -> YUYV table (`ipair`, up to 16 colours); since unchanged frames aren't
+  sent, overlays (on-screen keyboard, "CPU halted", the menu bar closing)
+  are redrawn at the next poll (`redraw_if_needed`).  Dolphin, Wii (budget
+  16.7 ms): DOS prompt 7.3 ms machine + 2.9 draw, every frame drawn ->
+  3.4 + 0.2, ~7 frames a second drawn (the cursor blink); busiest second of
+  the autotest 9.8 + 2.3 -> 5.7 + 1.7.  The autotest overlay is per machine
+  frame, gemu_sleep_ms()'s sleeps left out (`wii_slept_us`).  PATCHED:
+  space.c (big-endian host; upstream's cga.c / mda.c had the same kind of
+  bug, 8-pixel tables built by shifts, mirrored on the Wii, now fixed
+  upstream - test-x86 runs on a little-endian host and can't see these,
+  only Dolphin can), u128.h divides by
+  32-bit digits on 32-bit hosts (the mixer's division; upstream's stream.c
+  no longer divides per sample).  `make test-x86` (DOS from floppy and
+  fixed disk, keys, mouse; every frame's picture + RAM + registers, every
+  sample; X86_EXACT_VGA=mda|hercules for those cards): with GEMU=../gemu it
+  checks the Wii patches; with GEMU=<a checkout from before a speed-up>
+  (e.g. 27761b6, a `git worktree`) the speed-up.  The test hashes once per
+  frame at gemu_display_set_paused (after video_present), keeping the last
+  picture sent.  ROMs and DOS: X86_ROMDIR=../gemu/roms/ibm5150
+  X86_FLOPPY=../gemu/roms/ibm5150/dos330/DISK01.IMG.  Profiling: build the
+  core on the host (the sampler approach - a thread suspending the main
+  one, RIP histogram - works where MinGW's gprof doesn't).
 
 ## Known upstream CHIP-8 issues (also affect desktop GEMU)
 

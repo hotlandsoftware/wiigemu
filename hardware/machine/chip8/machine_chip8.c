@@ -63,6 +63,7 @@ struct Chip8Machine {
     int        cursor;                  /* keypad cell, 0..15 */
     uint16_t   held;                    /* keypad state, for drawing */
     bool       paused_view;             /* Machine > Pause is on */
+    bool       quirk_shift, quirk_jump; /* SCHIP behaviours (chip8.h), kept over resets */
 };
 
 /* ── ROM loading (raw .ch8 or Octo .8o, like upstream) ───────────────────── */
@@ -138,6 +139,8 @@ static void chip8_machine_reset(Chip8Machine *m)
     memset(s, 0, sizeof(*s));
     gemu_tb_cache_init(&s->tb_cache, free);
     memcpy(s->mem, m->image, sizeof(s->mem));
+    s->quirk_shift = m->quirk_shift;
+    s->quirk_jump  = m->quirk_jump;
     s->PC = CHIP8_ROM_BASE;
     s->rng = 0xDEADBEEFu;              /* RND's xorshift32 seed, as upstream */
     s->draw_flag = true;
@@ -154,6 +157,8 @@ Chip8Machine *chip8_machine_create(const Chip8Config *cfg)
         return NULL;
     }
     m->cpf    = cfg->cpu_hz;      /* cycles per frame, as upstream */
+    m->quirk_shift = cfg->quirk_shift;
+    m->quirk_jump  = cfg->quirk_jump;
     m->cursor = 5;                /* the "5" key */
     chip8_machine_reset(m);
     return m;

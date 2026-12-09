@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /*
  * GEMU for Wii - application framework shared by every machine.
@@ -72,6 +73,10 @@ bool        wii_embed_mount(void);  /* core/src/embed_fs.c */
  */
 void        wii_request_exit(WiiExit why);
 WiiExit     wii_take_exit(void);           /* and reset to WII_EXIT_NONE */
+
+/* Microseconds gemu_sleep_ms() has slept (counts up, wraps): the autotest's
+ * timing leaves them out of the machine's time. */
+extern uint32_t wii_slept_us;
 
 /* Power / reset buttons, checked by every loop.  WII_EXIT_NONE if neither. */
 WiiExit     wii_system_exit_requested(void);

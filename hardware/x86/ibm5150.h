@@ -41,6 +41,8 @@ typedef struct Ibm5150State {
     X86Cpu cpu;
     uint64_t cycles;       /* CPU clocks since power-on */
     unsigned pit_phase;    /* CPU clocks not yet turned into PIT clocks */
+    uint32_t behind;       /* CPU clocks the board's chips haven't been given yet */
+    uint32_t quiet;        /* how far behind they can fall before one might act */
 
     uint8_t *ram;       /* ram_size bytes, conventional memory */
     uint32_t ram_size;
@@ -80,6 +82,15 @@ typedef struct Ibm5150State {
     X86VgaType head_card[2]; /* card shown on each monitor, primary first */
     const char *head_opts[2]; /* each card's options (-vga ..., -device ...) */
     GemuScreen *head_screen[2]; /* its screen */
+    /* The main monitor's picture as colour numbers, for a window that
+     * takes them, and what it was drawn from: it isn't drawn again while
+     * that's all unchanged (shown_regs: card, mode, colour or phosphor,
+     * CRTC, blink phase; shown_vram: the video memory it shows) */
+    uint8_t  *shown_px;
+    bool      shown;
+    uint8_t   shown_regs[22];
+    uint8_t   shown_vram[0x8000];
+    uint32_t  mono_pal[4];  /* MDA and Hercules colours: black, normal, intense */
     Upd765   *fdc;        /* diskette adapter, present when -drive if=floppy is */
     GemuDrive *floppy[4];
     bool      has_fdc;

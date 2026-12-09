@@ -172,9 +172,25 @@ struct GemuDisplay {
     int          ir_x, ir_y;
     GemuPointerState ptr;
 
-    /* the last frame, for redraws under the menu bar */
+    /* the last frame, for redraws under the menu bar: ARGB (last), or
+     * palette indices (last_px: pixel i is last_pal[last_px[i] & last_mask],
+     * from gemu_display_render_indexed) */
     const uint32_t *last;
+    const uint8_t  *last_px;
+    const uint32_t *last_pal;
+    unsigned     last_mask;
     int          last_w, last_h;
+
+    /* A machine drawing indexed frames sends one only when its picture
+     * changed, so what's over the picture is redrawn at the next poll
+     * when that changed instead (redraw_if_needed). */
+    bool         presented;              /* a frame went up since the last poll */
+    bool         overlay_shown;          /* the last one had the keyboard or "CPU halted" on it */
+    bool         dirty;                  /* the screen isn't the picture (the menu bar was up) */
+#ifdef GEMU_WII_AUTOTEST
+    u64          last_poll;
+    uint32_t     slept_at_poll, draw_us, present_us, presents;
+#endif
 };
 
 static const WiiMachine *cur_machine;
@@ -296,6 +312,92 @@ static void draw_picture_direct(const uint32_t *argb, int w, int h, int out_h)
     }
 }
 
+/* ── Indexed pictures (gemu_display_render_indexed) ──────────────────────────
+ *
+ * Up to 16 colours (mask <= 0x0F: the CGA's 16, MDA / Hercules's 4): each
+ * pair of pixels is one lookup, ipair[(left << 4) | right], of the YUYV word
+ * for those two colours.  The table is made again when the palette changes. */
+static uint32_t ipair[256];
+static uint32_t ipair_pal[16];
+static unsigned ipair_mask = ~0u;
+
+static void ipair_update(const uint32_t *pal, unsigned mask)
+{
+    unsigned n = mask + 1;
+    if (mask == ipair_mask && !memcmp(pal, ipair_pal, n * sizeof *pal)) return;
+    uint8_t idx[16];
+    for (unsigned i = 0; i < n; i++) idx[i] = pal_index(pal[i]);
+    for (unsigned a = 0; a < n; a++)
+        for (unsigned b = 0; b < n; b++)
+            ipair[a << 4 | b] = wii_video_yuyv(idx[a], idx[b]);
+    memcpy(ipair_pal, pal, n * sizeof *pal);
+    ipair_mask = mask;
+}
+
+/* draw_picture() for an indexed frame: into canvas rows [0, out_h). */
+static void draw_indexed(const uint8_t *px, const uint32_t *pal, unsigned mask,
+                         int w, int h, int out_h)
+{
+    int cw = wii_video_width();
+    uint8_t *canvas = wii_video_canvas();
+    uint8_t idx[16];
+    for (unsigned i = 0; i <= mask; i++) idx[i] = pal_index(pal[i]);
+    static int xmap[1024], xmap_w = -1, xmap_cw = -1;
+    if (xmap_w != w || xmap_cw != cw) {
+        for (int x = 0; x < cw && x < 1024; x++) xmap[x] = x * w / cw;
+        xmap_w = w; xmap_cw = cw;
+    }
+    int last_sy = -1;
+    uint8_t *prev = NULL;
+    for (int y = 0; y < out_h; y++) {
+        uint8_t *row = canvas + (size_t)y * cw;
+        int sy = y * h / out_h;
+        if (sy == last_sy && prev) { memcpy(row, prev, (size_t)cw); continue; }
+        const uint8_t *src = px + (size_t)sy * w;
+        for (int x = 0; x < cw; x++) row[x] = idx[src[xmap[x]] & mask];
+        last_sy = sy; prev = row;
+    }
+}
+
+/* draw_picture_direct() for an indexed frame. */
+static void draw_indexed_direct(const uint8_t *px, unsigned mask, int w, int h, int out_h)
+{
+    int cw = wii_video_width(), wpr = cw / 2;
+    uint32_t *fb = wii_video_direct();
+    static int xmap[1024], xmap_w = -1, xmap_cw = -1;
+    if (xmap_w != w || xmap_cw != cw) {
+        for (int x = 0; x < cw && x < 1024; x++) xmap[x] = x * w / cw;
+        xmap_w = w; xmap_cw = cw;
+    }
+    int last_sy = -1;
+    const uint32_t *prev = NULL;
+    for (int y = 0; y < out_h; y++) {
+        uint32_t *row = fb + (size_t)y * wpr;
+        wii_video_claim(row, wpr);
+        int sy = y * h / out_h;
+        if (sy == last_sy && prev) { memcpy(row, prev, (size_t)wpr * 4); continue; }
+        const uint8_t *src = px + (size_t)sy * w;
+        if (w == cw) {                  /* CGA: pixel for pixel, four a load */
+            uint32_t last = ~0u, w0 = 0, w1 = 0;
+            for (int i = 0; i < wpr; i += 2, src += 4) {
+                uint32_t q;
+                memcpy(&q, src, 4);
+                if (q != last) {
+                    last = q;
+                    w0 = ipair[(src[0] & mask) << 4 | (src[1] & mask)];
+                    w1 = ipair[(src[2] & mask) << 4 | (src[3] & mask)];
+                }
+                row[i] = w0;
+                row[i + 1] = w1;
+            }
+        } else {                        /* MDA / Hercules: 720 wide, scaled */
+            for (int i = 0; i < wpr; i++)
+                row[i] = ipair[(src[xmap[2 * i]] & mask) << 4 | (src[xmap[2 * i + 1]] & mask)];
+        }
+        last_sy = sy; prev = row;
+    }
+}
+
 static int osk_x0(void) { return (wii_video_width() - OSK_WIDTH) / 2; }
 static int osk_y0(void) { return wii_video_height() - OSK_H; }
 
@@ -335,7 +437,8 @@ static void draw_frame(GemuDisplay *d)
 {
     int ch = wii_video_height();
     int pic_h = d->osk_on ? ch - OSK_H : ch;
-    if (d->last) draw_picture(d->last, d->last_w, d->last_h, pic_h);
+    if (d->last_px) draw_indexed(d->last_px, d->last_pal, d->last_mask, d->last_w, d->last_h, pic_h);
+    else if (d->last) draw_picture(d->last, d->last_w, d->last_h, pic_h);
     else wii_video_fill(0, 0, wii_video_width(), pic_h, WII_COL_BLACK);
     if (d->osk_on) draw_osk(d);
     if (d->paused && !gemu_monitor_is_paused(d->mon))
@@ -577,8 +680,17 @@ static void read_usb(GemuDisplay *d, int *mdx, int *mdy, bool *ml, bool *mr)
 #endif
 }
 
+static void redraw_if_needed(GemuDisplay *d);
+#ifdef GEMU_WII_AUTOTEST
+static void poll_timing(GemuDisplay *d);
+#endif
+
 uint32_t gemu_display_poll(GemuDisplay *d)
 {
+    redraw_if_needed(d);
+#ifdef GEMU_WII_AUTOTEST
+    poll_timing(d);
+#endif
     WiiExit sys = wii_system_exit_requested();
     if (sys != WII_EXIT_NONE) { wii_request_exit(sys); d->quit = true; return 0; }
 
@@ -589,6 +701,7 @@ uint32_t gemu_display_poll(GemuDisplay *d)
         WiiExit why = wii_menubar_open(d->menubar);
         if (why != WII_EXIT_NONE) { wii_request_exit(why); d->quit = true; }
         gemu_monitor_wii_set_paused(d->mon, wii_menubar_paused(d->menubar));
+        d->dirty = true;                         /* the menu bar is still on screen */
         wii_input_flush();
         memset(d->pad_held, 0, sizeof d->pad_held);
         d->ir_was_on = false;
@@ -670,78 +783,147 @@ int  gemu_display_head(const GemuDisplay *d) { (void)d; return 0; }
 bool gemu_display_head_shown(const GemuDisplay *d, int head) { (void)d; return head == 0; }
 
 #ifdef GEMU_WII_AUTOTEST
-/* Where a frame's time goes: the machine (emulation, its own rendering,
- * the poll), drawing it into the canvas, presenting (conversion + the wait
- * for the vertical blank); averaged over 60 frames. */
-static uint32_t shown_m, shown_d, shown_p, fps;
+/* Where a machine frame's time goes (one per poll): the machine (emulation,
+ * its own rendering, the poll; not gemu_sleep_ms()'s sleeps), drawing the
+ * picture, presenting it (conversion + the wait for the vertical blank) -
+ * averaged over 60 frames, those not drawn included; frames a second, and
+ * how many of them were drawn; and the busiest 60 frames (machine + draw)
+ * so far.  m = machine, d = draw, p = present. */
+static uint32_t shown_m, shown_d, shown_p, fps, drawn;
+static uint32_t peak_m, peak_d, peak_p;      /* the busiest 60 frames so far */
 
-static void add_timing(uint32_t mach_us, uint32_t draw_us, uint32_t present_us)
+static void add_timing(uint32_t mach_us, uint32_t draw_us, uint32_t present_us, uint32_t presents)
 {
     static uint32_t sum_m, sum_d, sum_p, n;
     static u64 second;
     sum_m += mach_us; sum_d += draw_us; sum_p += present_us;
-    if (++n == 60) { shown_m = sum_m / 60; shown_d = sum_d / 60; shown_p = sum_p / 60;
-                     sum_m = sum_d = sum_p = n = 0; }
-    static uint32_t frames;
+    if (++n == 60) {
+        shown_m = sum_m / 60; shown_d = sum_d / 60; shown_p = sum_p / 60;
+        if (shown_m + shown_d > peak_m + peak_d) { peak_m = shown_m; peak_d = shown_d; peak_p = shown_p; }
+        sum_m = sum_d = sum_p = n = 0;
+    }
+    static uint32_t frames, shows;
     frames++;
+    shows += presents;
     u64 now = gettime();
     if (!second) second = now;
-    if (ticks_to_millisecs(diff_ticks(second, now)) >= 1000) { fps = frames; frames = 0; second = now; }
+    if (ticks_to_millisecs(diff_ticks(second, now)) >= 1000) {
+        fps = frames; drawn = shows;
+        frames = shows = 0; second = now;
+    }
+}
+
+/* At each poll: the machine frame since the last one. */
+static void poll_timing(GemuDisplay *d)
+{
+    u64 now = gettime();
+    uint32_t slept = wii_slept_us - d->slept_at_poll;
+    if (d->last_poll) {
+        uint32_t loop = (uint32_t)ticks_to_microsecs(diff_ticks(d->last_poll, now));
+        uint32_t other = d->draw_us + d->present_us + slept;
+        add_timing(loop > other ? loop - other : 0, d->draw_us, d->present_us, d->presents);
+    }
+    d->last_poll = now;
+    d->slept_at_poll = wii_slept_us;
+    d->draw_us = d->present_us = d->presents = 0;
 }
 
 static void draw_timing(void)
 {
     int y = wii_video_height() - 10;
     wii_video_fill(0, y - 1, wii_video_width(), 10, WII_COL_BLACK);
-    wii_video_textf(4, y, 1, WII_COL_WHITE, "machine %u + draw %u + present %u us  %u fps",
-                    shown_m, shown_d, shown_p, fps);
+    wii_video_textf(4, y, 1, WII_COL_WHITE,
+                    "m %u + d %u + p %u us %u fps (%u drawn), busiest m %u + d %u + p %u",
+                    shown_m, shown_d, shown_p, fps, drawn, peak_m, peak_d, peak_p);
 }
 #endif
 
-/* The picture alone goes straight to the framebuffer; with something over
- * it (the on-screen keyboard, "CPU halted") through the canvas. */
-static void present_frame(GemuDisplay *d, int overlay_y0)
+static bool overlay_wanted(const GemuDisplay *d) { return d->osk_on || d->paused; }
+
+/* The last frame up: the picture alone straight to the framebuffer, with
+ * something over it (the on-screen keyboard, "CPU halted") through the
+ * canvas. */
+static void show(GemuDisplay *d)
 {
     int ch = wii_video_height();
-    if (d->osk_on || d->paused) {
+#ifdef GEMU_WII_AUTOTEST
+    u64 t0 = gettime();
+    const int band = ch - 11;            /* the timing line, from the canvas */
+#else
+    const int band = ch;
+#endif
+    bool overlay = overlay_wanted(d);
+    if (overlay) {
         draw_frame(d);
-        wii_video_present();
-    } else {
+    } else if (d->last_px) {
+        ipair_update(d->last_pal, d->last_mask);
+        draw_indexed_direct(d->last_px, d->last_mask, d->last_w, d->last_h, ch);
+    } else if (d->last) {
         draw_picture_direct(d->last, d->last_w, d->last_h, ch);
-        wii_video_present_direct(overlay_y0, ch);     /* canvas rows over it */
+    } else {
+        overlay = true;                  /* no picture yet: a black canvas */
+        draw_frame(d);
     }
+#ifdef GEMU_WII_AUTOTEST
+    draw_timing();
+    u64 t1 = gettime();
+#endif
+    if (overlay) wii_video_present();
+    else wii_video_present_direct(band, ch);   /* canvas rows over it */
+#ifdef GEMU_WII_AUTOTEST
+    u64 t2 = gettime();
+    d->draw_us += (uint32_t)ticks_to_microsecs(diff_ticks(t0, t1));
+    d->present_us += (uint32_t)ticks_to_microsecs(diff_ticks(t1, t2));
+    d->presents++;
+#endif
+    d->presented = true;
+    d->overlay_shown = overlay;
+    d->dirty = false;
+}
+
+/* At a poll: the machine sent no frame since the last one (its picture is
+ * unchanged), but what's around it changed - the keyboard came up, moved
+ * or went away, the machine halted, the menu bar closed: the last frame
+ * again.  (While the keyboard is up, every frame.) */
+static void redraw_if_needed(GemuDisplay *d)
+{
+    if (!d->presented && (d->last_px || d->last) &&
+        (d->dirty || overlay_wanted(d) || d->overlay_shown))
+        show(d);
+    d->presented = false;
 }
 
 void gemu_display_render_head(GemuDisplay *d, int head, const uint32_t *argb, int w, int h)
 {
     if (head != 0) return;
-    d->last = argb; d->last_w = w; d->last_h = h;
-#ifdef GEMU_WII_AUTOTEST
-    static u64 end;                      /* the last present's end */
-    static uint32_t draw_us, present_us;
-    u64 t0 = gettime();
-    add_timing(end ? (uint32_t)ticks_to_microsecs(diff_ticks(end, t0)) : 0, draw_us, present_us);
-    int ch = wii_video_height();
-    if (d->osk_on || d->paused) {
-        draw_frame(d);
-        draw_timing();
-        u64 t1 = gettime();
-        draw_us = (uint32_t)ticks_to_microsecs(diff_ticks(t0, t1));
-        wii_video_present();
-        end = gettime();
-        present_us = (uint32_t)ticks_to_microsecs(diff_ticks(t1, end));
-    } else {
-        draw_picture_direct(argb, w, h, ch);
-        draw_timing();
-        u64 t1 = gettime();
-        draw_us = (uint32_t)ticks_to_microsecs(diff_ticks(t0, t1));
-        wii_video_present_direct(ch - 11, ch);
-        end = gettime();
-        present_us = (uint32_t)ticks_to_microsecs(diff_ticks(t1, end));
+    d->last = argb; d->last_px = NULL;
+    d->last_w = w; d->last_h = h;
+    show(d);
+}
+
+bool gemu_display_can_render_indexed(const GemuDisplay *d) { return d != NULL; }
+
+void gemu_display_render_indexed(GemuDisplay *d, const uint8_t *px, const uint32_t *pal,
+                                 unsigned mask, int w, int h)
+{
+    if (!d || !px || !pal) return;
+    if (mask > 0x0F) {                   /* more colours than ipair[] has: as ARGB */
+        static uint32_t *argb;
+        static size_t cap;
+        size_t n = (size_t)w * (size_t)h;
+        if (n > cap) {
+            uint32_t *p = realloc(argb, n * sizeof *p);
+            if (!p) return;
+            argb = p; cap = n;
+        }
+        for (size_t i = 0; i < n; i++) argb[i] = pal[px[i] & mask];
+        gemu_display_render_head(d, 0, argb, w, h);
+        return;
     }
-#else
-    present_frame(d, wii_video_height());
-#endif
+    d->last_px = px; d->last_pal = pal; d->last_mask = mask;
+    d->last = NULL;
+    d->last_w = w; d->last_h = h;
+    show(d);
 }
 
 void gemu_display_set_paused(GemuDisplay *d, bool paused) { d->paused = paused; }

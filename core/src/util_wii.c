@@ -4,15 +4,19 @@
  * gemu folder on the SD card (or USB drive), next to the ROMs.
  */
 #include "gemu/util.h"
+#include "gemu/wii.h"
 
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+uint32_t wii_slept_us;
+
 void gemu_sleep_ms(unsigned ms)
 {
     usleep(ms * 1000u);
+    wii_slept_us += ms * 1000u;
 }
 
 /* <storage>/gemu/<file>: the SD card's if it has a gemu folder, else the

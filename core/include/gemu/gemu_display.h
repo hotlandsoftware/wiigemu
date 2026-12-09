@@ -119,6 +119,12 @@ typedef struct {
 GemuDisplay *gemu_display_create(GemuDisplayType type,
                                  const GemuDisplayConfig *cfg);
 
+/* The kind of window d actually is, for picking the matching tool windows
+ * (Game Genie, netplay...): GEMU_DISPLAY_WIN32 where -display sdl was asked
+ * for in a build without SDL (PiXP), GEMU_DISPLAY_NONE for a VNC-only
+ * display or no display. */
+GemuDisplayType gemu_display_type(const GemuDisplay *d);
+
 /* Whether gemu_display_create() will return a display for `type`: true for
  * any real backend, and for -display none when -vnc is serving the screen.
  * Machines that skip display work when headless should test this rather
@@ -135,6 +141,16 @@ void         gemu_display_destroy(GemuDisplay *d);
  * parameters to support machines that switch resolution mid-run (e.g. SCHIP).
  */
 void gemu_display_render(GemuDisplay *d, const uint32_t *argb, int w, int h);
+/*
+ * A frame of palette indices instead: pixel i is pal[px[i] & mask].  For a
+ * machine that keeps its frame that way, on a backend that draws it so
+ * (gemu_display_can_render_indexed(); otherwise convert and call
+ * gemu_display_render()) - a slow machine is spared making an ARGB frame
+ * it may not even draw.  px and pal stay as they are until the next frame.
+ */
+bool gemu_display_can_render_indexed(const GemuDisplay *d);
+void gemu_display_render_indexed(GemuDisplay *d, const uint8_t *px, const uint32_t *pal,
+                                 unsigned mask, int w, int h);
 /*
  * The picture changed size (a new video mode): frames from now on are w x h,
  * shown at aspect_w:aspect_h (0, 0 = square pixels).  The window keeps its
@@ -202,6 +218,18 @@ const char *gemu_vm_name(void);   /* NULL when -name wasn't given */
  * keyboard shortcuts. */
 void gemu_display_set_show_menubar(bool show);
 bool gemu_display_show_menubar(void);
+
+/* Frame skip, on unless --no-frame-skips: when the machine is running
+ * behind - the last frame took longer than 18 ms and it hasn't waited
+ * (gemu_sleeps()) since - the window doesn't draw the next frame; never two
+ * in a row, and one not drawn is drawn after 40 ms if no other comes.  On
+ * a fast host it never happens; on a slow one drawing a big window can
+ * cost as much as emulating a frame.
+ *
+ * GEMU_STATS=1 prints the speed every two seconds: frames a second, how
+ * many were drawn, the time drawing took and how often the sound ran dry. */
+void gemu_display_set_frame_skip(bool on);
+bool gemu_display_frame_skip(void);
 void gemu_window_title(char *buf, size_t len, const char *role, bool paused);
 
 /*

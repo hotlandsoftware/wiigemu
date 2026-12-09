@@ -56,17 +56,7 @@ static void pit_reset(GemuDevice *d, GemuResetKind kind) {
     }
 }
 
-/* GEMU for Wii: i8253_tick() may owe clocks (i8253.h): run them before the
- * channels are saved or shown; ones owed when a state loads are dropped. */
-static void pit_pre_save(GemuDevice *d) { i8253_sync(&((Pit *)d->priv)->chip); }
-static void pit_post_load(GemuDevice *d) {
-    I8253 *c = &((Pit *)d->priv)->chip;
-    c->lazy = c->room = 0;
-    c->quiet[0] = c->quiet[1] = c->quiet[2] = 0;
-}
-
 static void pit_describe(GemuDevice *d, char *buf, size_t len) {
-    i8253_sync(&((Pit *)d->priv)->chip);
     const I8253 *c = &((Pit *)d->priv)->chip;
     static const char *const rw[] = { "latch", "LSB", "MSB", "LSB+MSB" };
     size_t n = 0;
@@ -87,5 +77,4 @@ static void pit_describe(GemuDevice *d, char *buf, size_t len) {
 const GemuDeviceType gemu_i8253_type = {
     .name = "i8253", .desc = "Intel 8253 programmable interval timer",
     .size = sizeof(Pit), .init = pit_init, .reset = pit_reset, .describe = pit_describe,
-    .pre_save = pit_pre_save, .post_load = pit_post_load,
 };

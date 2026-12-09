@@ -1,11 +1,10 @@
 /* Hercules Graphics Card: see hercules.h.  Text mode is drawn by the
- * MDA's code (mda_draw_text); this file adds the graphics mode, the
+ * MDA's code (mda_draw_text_px); this file adds the graphics mode, the
  * second page and the CRTC-driven timing. */
 #include "hercules.h"
 #include <string.h>
 
 #define DOT_HZ  16257000u
-#define BLACK   0xFF000000u
 
 void hercules_reset(HerculesDevice *h) {
     MdaPhosphor phosphor = h->phosphor;
@@ -109,17 +108,23 @@ bool hercules_tick(HerculesDevice *h, uint32_t clocks, uint32_t cpu_hz) {
     return true;
 }
 
+uint32_t hercules_clocks_to_frame(const HerculesDevice *h, uint32_t cpu_hz) {
+    Timing t = timing(h);
+    uint64_t frame_dots = (uint64_t)t.line_dots * t.lines;
+    if (h->dots >= frame_dots) return 0;
+    uint64_t need = (frame_dots - h->dots) * cpu_hz - h->dot_frac;   /* x DOT_HZ */
+    uint64_t c = (need + DOT_HZ - 1) / DOT_HZ;
+    return c > UINT32_MAX ? UINT32_MAX : (uint32_t)c;
+}
+
 uint32_t hercules_clocks_per_frame(const HerculesDevice *h, uint32_t cpu_hz) {
     Timing t = timing(h);
     return (uint32_t)((uint64_t)t.line_dots * t.lines * cpu_hz / DOT_HZ);
 }
 
 /* 720x348: each character row's scan lines from the four banks of the
- * shown page, 16 pixels per CRTC address. */
-static void draw_graphics(const HerculesDevice *h, uint32_t *argb) {
-    uint32_t on, bright;
-    mda_phosphor_colors(h->phosphor, &on, &bright);
-    (void)bright;
+ * shown page, 16 pixels per CRTC address (colour number 1, on 0). */
+static void draw_graphics(const HerculesDevice *h, uint8_t *px) {
     const uint8_t *r = h->crtc;
     const uint8_t *page = h->vram + ((mode(h) & 0x80) ? 0x8000 : 0);
     uint32_t rows = (uint32_t)(r[9] & 0x1F) + 1;
@@ -128,29 +133,32 @@ static void draw_graphics(const HerculesDevice *h, uint32_t *argb) {
         for (uint32_t ra = 0; ra < rows; ra++) {
             uint32_t y = row * rows + ra;
             if (y >= HERCULES_HEIGHT) return;
-            uint32_t *line = argb + y * HERCULES_WIDTH;
+            uint8_t *line = px + y * HERCULES_WIDTH;
             for (uint32_t c = 0; c < r[1]; c++) {
-                uint32_t x = c * 16;
+                uint32_t x = c * 16;                    /* (720 is 45 of them) */
                 if (x >= HERCULES_WIDTH) break;
                 uint32_t ma = start + row * r[1] + c;
                 uint32_t addr = ((ra & 3) << 13) | ((ma * 2) & 0x1FFF);
-                uint16_t bits = (uint16_t)(page[addr] << 8 | page[(addr + 1) & 0x7FFF]);
-                for (int b = 0; b < 16 && x + b < HERCULES_WIDTH; b++)
-                    line[x + b] = (bits & (0x8000 >> b)) ? on : BLACK;
+                mda_put16(line + x, (uint16_t)(page[addr] << 8 | page[(addr + 1) & 0x7FFF]), 1);
             }
         }
     }
 }
 
-void hercules_render(const HerculesDevice *h, uint32_t *argb, const uint8_t *font8x14) {
-    for (int i = 0; i < HERCULES_WIDTH * HERCULES_HEIGHT; i++) argb[i] = BLACK;
+void hercules_render_px(const HerculesDevice *h, uint8_t *px, const uint8_t *font8x14) {
+    memset(px, 0, (size_t)HERCULES_WIDTH * HERCULES_HEIGHT);
     uint8_t m = mode(h);
     if (!(m & 0x08)) return;                            /* video disabled */
     if (m & 0x02) {
-        draw_graphics(h, argb);
+        draw_graphics(h, px);
     } else {
         /* text: the MDA's, in 32 KiB of the shown page */
-        mda_draw_text(h->vram + ((m & 0x80) ? 0x8000 : 0), 0x7FFF, h->crtc, m, h->frame,
-                      h->phosphor, argb, font8x14);
+        mda_draw_text_px(h->vram + ((m & 0x80) ? 0x8000 : 0), 0x7FFF, h->crtc, m, h->frame,
+                         px, font8x14);
     }
+}
+
+void hercules_render(const HerculesDevice *h, uint32_t *argb, const uint8_t *font8x14) {
+    hercules_render_px(h, (uint8_t *)argb + 3 * (size_t)HERCULES_WIDTH * HERCULES_HEIGHT, font8x14);
+    mda_px_to_argb(argb, h->phosphor);
 }

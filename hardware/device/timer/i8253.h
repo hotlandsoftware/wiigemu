@@ -34,13 +34,10 @@ typedef struct {
     /* Called whenever a channel's output pin changes level. */
     void (*out_changed)(void *ud, unsigned ch, bool level);
     void  *ud;
-    /* GEMU for Wii: clocks i8253_tick() owes, all of them ones that only
-     * count, and how many it may owe before one does more (0: work it
-     * out); each channel's share of that (quiet[], from when room was
-     * worked out).  Run before the channels are read or changed
-     * (i8253_sync). */
-    uint32_t lazy, room;
-    uint32_t quiet[3];
+    /* Channels (bit n: channel n) whose output changes nothing the others
+     * see, set by the machine: i8253_tick() clocks them on their own, ahead
+     * of the rest, instead of all three a clock at a time. */
+    uint8_t independent;
 } I8253;
 
 void    i8253_reset(I8253 *p);
@@ -49,9 +46,11 @@ void    i8253_io_write(I8253 *p, uint16_t port, uint8_t val);
 
 /* Advance every channel by `ticks` PIT clocks. */
 void    i8253_tick(I8253 *p, uint32_t ticks);
-/* GEMU for Wii: run the clocks i8253_tick() owes, before looking at or
- * changing p->ch[] other than through these functions (a save state). */
-void    i8253_sync(I8253 *p);
+/* PIT clocks from now during which the channels in mask (bit n: channel n)
+ * would only count: no output changes, no loads.  UINT32_MAX: none of them
+ * is counting.  A machine needn't clock the timer before then, unless the
+ * CPU reads or writes it, or changes a gate. */
+uint32_t i8253_quiet(const I8253 *p, unsigned mask);
 
 void    i8253_set_gate(I8253 *p, unsigned ch, bool level);
 bool    i8253_out(const I8253 *p, unsigned ch);

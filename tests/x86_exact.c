@@ -1,9 +1,9 @@
 /*
  * IBM 5150 bit-exactness test (host build; `make test-x86`).
  *
- * Built twice, from upstream GEMU's sources and from this repository's
- * (the same machine_ibm5150.c, with the Wii's speed-ups in the devices),
- * linked with this file in place of the front end: a display that types a
+ * Built twice, from upstream GEMU's sources (GEMU=..., a checkout from
+ * before the speed-ups being checked) and from this repository's, linked
+ * with this file in place of the front end: a display that types a
  * fixed script (Enter at DOS's date and time prompts, DIR, a mouse moving
  * and clicking) and records every frame, an audio output that records
  * every sample, and a monitor that quits after the last frame.  Each frame
@@ -75,18 +75,47 @@ GemuPointerState gemu_display_get_pointer(const GemuDisplay *d)
 int  gemu_display_head(const GemuDisplay *d) { (void)d; return 0; }
 bool gemu_display_head_shown(const GemuDisplay *d, int head) { (void)d; return head == 0; }
 void gemu_display_set_heads(GemuDisplay *d, const GemuDisplayHead *h, int n) { (void)d; (void)h; (void)n; }
-void gemu_display_set_paused(GemuDisplay *d, bool p) { (void)d; (void)p; }
 bool gemu_display_should_quit(const GemuDisplay *d) { (void)d; return frame >= frame_limit; }
 bool gemu_display_reset_requested(const GemuDisplay *d) { (void)d; return false; }
 void gemu_display_clear_flags(GemuDisplay *d) { (void)d; }
 
-/* Once per frame: the picture, RAM and the CPU. */
+/* The picture on screen, as ARGB: what the last render sent.  A machine
+ * drawing palette indices sends a frame only when its picture changed, so
+ * the screen keeps the last one meanwhile (and if it missed a change, the
+ * hashes show it). */
+static uint32_t *shown;
+static int shown_w, shown_h;
+
+static uint32_t *shown_size(int w, int h)
+{
+    if ((size_t)w * h > (size_t)shown_w * shown_h) shown = realloc(shown, (size_t)w * h * sizeof *shown);
+    shown_w = w; shown_h = h;
+    return shown;
+}
+
 void gemu_display_render_head(GemuDisplay *d, int head, const uint32_t *argb, int w, int h)
 {
     (void)d;
-    if (head != 0 || frame >= frame_limit) return;
+    if (head == 0) memcpy(shown_size(w, h), argb, (size_t)w * h * sizeof *argb);
+}
+
+bool gemu_display_can_render_indexed(const GemuDisplay *d) { (void)d; return true; }
+void gemu_display_render_indexed(GemuDisplay *d, const uint8_t *px, const uint32_t *pal,
+                                 unsigned mask, int w, int h)
+{
+    (void)d;
+    uint32_t *o = shown_size(w, h);
+    for (size_t i = 0; i < (size_t)w * h; i++) o[i] = pal[px[i] & mask];
+}
+
+/* Once per frame, after the machine presented it: the picture, RAM and
+ * the CPU. */
+void gemu_display_set_paused(GemuDisplay *d, bool p)
+{
+    (void)d; (void)p;
+    if (frame >= frame_limit) return;
     uint64_t hash = 0xCBF29CE484222325ull;
-    hash = fnv(hash, argb, (size_t)w * h * sizeof *argb);
+    if (shown) hash = fnv(hash, shown, (size_t)shown_w * shown_h * sizeof *shown);
     hash = fnv(hash, machine->ram, machine->ram_size);
     const X86Cpu *c = &machine->cpu;
     uint16_t regs[] = { c->ax.x, c->bx.x, c->cx.x, c->dx.x, c->si, c->di, c->bp, c->sp,
@@ -97,10 +126,10 @@ void gemu_display_render_head(GemuDisplay *d, int head, const uint32_t *argb, in
     /* X86_EXACT_SHOT=FILE.ppm: the last frame, to see what the script reached */
     const char *shot = getenv("X86_EXACT_SHOT");
     FILE *f;
-    if (shot && frame == frame_limit && (f = fopen(shot, "wb"))) {
-        fprintf(f, "P6\n%d %d\n255\n", w, h);
-        for (int i = 0; i < w * h; i++) {
-            uint8_t rgb[3] = { (uint8_t)(argb[i] >> 16), (uint8_t)(argb[i] >> 8), (uint8_t)argb[i] };
+    if (shot && shown && frame == frame_limit && (f = fopen(shot, "wb"))) {
+        fprintf(f, "P6\n%d %d\n255\n", shown_w, shown_h);
+        for (int i = 0; i < shown_w * shown_h; i++) {
+            uint8_t rgb[3] = { (uint8_t)(shown[i] >> 16), (uint8_t)(shown[i] >> 8), (uint8_t)shown[i] };
             fwrite(rgb, 1, 3, f);
         }
         fclose(f);
@@ -171,6 +200,10 @@ int main(int argc, char **argv)
         .ram_size = 256u << 10, .mouse_com = 1, .machine_opts = "floppies=2",
         .display_type = GEMU_DISPLAY_SDL,
     };
+    /* X86_EXACT_VGA=mda|hercules: that card instead of the CGA */
+    const char *vga = getenv("X86_EXACT_VGA");
+    if (vga && !strcmp(vga, "mda")) cfg.vga = X86_VGA_MDA;
+    if (vga && !strcmp(vga, "hercules")) cfg.vga = X86_VGA_HERCULES;
     cfg.roms[cfg.n_roms++] = (X86RomLoad){ argv[1], "bios" };
     if (strcmp(argv[2], "-")) cfg.roms[cfg.n_roms++] = (X86RomLoad){ argv[2], "basic" };
     if (strcmp(argv[3], "-")) cfg.roms[cfg.n_roms++] = (X86RomLoad){ argv[3], "fixed-disk-5000059" };
