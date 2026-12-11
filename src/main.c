@@ -12,6 +12,7 @@
 #include "gemu/wii.h"
 #include "gemu/menu_wii.h"
 #include "gemu/input_wii.h"
+#include "gemu/machines_wii.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -111,12 +112,12 @@ int main(int argc, char **argv)
         why = WII_EXIT_NONE;
         if (!m && !(m = pick_machine(&why))) break;
 
-        const char *rom = NULL;
-        why = wii_browser_run(m, true, &rom);
+        const char *rom = NULL, *saved = NULL;
+        why = wii_browser_run(m, true, &rom, &saved);
         if (why == WII_EXIT_TO_MENU) { m = NULL; continue; }   /* back to list */
         if (why != WII_EXIT_NONE) break;
 
-        why = m->run(rom);
+        why = saved ? wii_saved_run(m, saved) : m->run(rom);
     }
 
     wii_shutdown(why);

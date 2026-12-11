@@ -15,6 +15,12 @@ make                       # gemu.dol      make package -> dist/apps/gemu/
 tools/run-dolphin.sh       # build + start Dolphin (repo-local profile .dolphin/, SD from sd/)
 tools/run-dolphin.sh --autotest[=N]   # scripted run, frame -> build-autotest/dolphin/last-frame.png
 tools/run-dolphin.sh --script=ibm5150 --autotest=N roms/ibm5150   # the 5150's own script
+tools/run-dolphin.sh --script=ibm5150cfg --autotest=N roms/ibm5150 DOS330-1.IMG HD10.IMG
+                           # a saved 5150: create, save, edit, start (HD10.IMG: 10653696 zero bytes)
+tools/run-dolphin.sh --script=ibm5150win --autotest=N roms/ibm5150 WIN101.IMG
+                           # the mouse in Windows 1.01: Wii Remote, then C stick + R (Wii only:
+                           # it saves a 544K Hercules machine; WIN101.IMG = the user's hd.img
+                           # with an AUTOEXEC.BAT running \WINDOWS\WIN)
 make check-upstream GEMU=../gemu      # verbatim files still identical to upstream?
 make test-x86 GEMU=../gemu            # 5150 bit-exact vs upstream (host gcc; MSYS2 MINGW64)
 ```
@@ -121,14 +127,28 @@ Wii-specific code goes in `*_wii.c` / `*_wii.h`, `hardware/machine/`, `src/`.
   `wii_take_exit()` (how a void run loop reports why it stopped),
   `wii_system_exit_requested()` (power/reset buttons; check in every loop).
 - `core/src/menu_wii.c` - `wii_list_*` full-screen lists (home screen, ROM browser);
-  header is `pre` + gold "GEMU" + `post`.
+  header is `pre` + gold "GEMU" + `post`.  `wii_page_*` 8x16-font pages
+  (title bar, footer) and `wii_keyboard()`, the on-screen text keyboard
+  (Netplay's name/server/chat, saved machines' names).
+- `core/src/machines_wii.c` (`gemu/machines_wii.h`) - saved machines: a
+  `WiiMachine.config` (`WiiMachineConfig`: a settings struct, its fields -
+  CHOICE, hidden when there's one choice, e.g. the 5150's CPU; FILE, picked
+  from the machine's folders - `from_ini`/`to_ini`, `run`) gets "Create
+  new..." and its saved machines in the ROM browser (A runs, + edits /
+  deletes).  Files are upstream's Machine Manager ones
+  (`machine_manager_gtk.c`: `~/.gemu/machines/<id>.ini`), here
+  `<storage>/gemu/machines/<id>.ini`, same GKeyFile syntax (escapes, `;`
+  lists; host-checked against GLib), unknown keys kept; a disk path that
+  isn't there is looked for by file name in the machine's folders (a file
+  from the PC).
 - `core/src/menubar_wii.c` - HOME menu bar: upstream's `gemu/menu.h` model
   drawn and navigated like upstream `gemu_menubar_sdl.c` (8x16 VGA font,
   same colours/metrics, About box). Standard bar Machine/Input/Help, built
   fresh on each open; machines add items through `WiiMenubarHooks`
   (`machine_items`, `input_items`, `reset`, `draw_frame`).
 - `core/src/browser_wii.c` - ROM browser per machine: `sd|usb:/gemu|roms/<name>/`
-  + app dir, filtered by `WiiMachine.extensions`, built-in entry pinned.
+  + app dir, filtered by `WiiMachine.extensions`, built-in entry pinned,
+  then "Create new..." and saved machines (`WiiMachine.config`); - rescans.
 - `src/main.c` - registry of `WiiMachine`s; home screen ("Welcome to GEMU!",
   the machine list, sorted by description, always shown); B in a ROM browser returns to it; argv[1] direct boot.
 
@@ -222,13 +242,22 @@ Wii-specific code goes in `*_wii.c` / `*_wii.h`, `hardware/machine/`, `src/`.
   YUYV unless the on-screen keyboard is up, ARGB colours in palette slots
   128-255 with a pair->YUYV cache; keys by upstream's names from a USB
   keyboard (libwiikeyboard, HID usages), the pads and the on-screen PC
-  keyboard (sticky Shift/Ctrl/Alt); the pointer from the IR, a USB mouse or
-  the C stick; HOME = menu bar with Drives (the monitor's media list, as
+  keyboard (sticky Shift/Ctrl/Alt); the mouse from the IR (A left, B right),
+  a USB mouse or the C stick (R/L), in the picture's pixels - pointer_motion:
+  the IR's moves 1:1, past an edge / off near one pins the cursor there to
+  line them up again (Windows 1.01 doubles packets of 3+ mickeys), the stick
+  squared; HOME = menu bar with Drives (the monitor's media list, as
   desktop's Blocks menu) and Machine > Pause -> monitor "stop"),
   `core/src/monitor_wii.c` (no console; keeps media), `src/x86_setup.c` (ROMs
   by SHA-256 via upstream's romdb in gemu/ibm5150/roms/ then gemu/ibm5150/,
   newest BIOS; the chosen image is floppy A: up to 360K, else the fixed disk
-  with IBM's adapter; 256K, CGA, msmouse on COM1), `src/device_types_wii.c`
+  with IBM's adapter; 256K, CGA, two drives, msmouse on COM1 - or a saved
+  machine: CPU (8088 only, so not shown), memory 16K-544K (the switches' most), CGA / MDA
+  / Hercules and phosphor, 0-2 diskette drives and their disks, fixed disks
+  C: and D:, mouse none/COM1/COM2, snapshot; in the file as upstream's
+  manager writes an ibm5150: ram, cpu, devices ibm-fixed-disk /
+  msmouse[,port=com2], extra -vga ... -snapshot, [media] fda fdb hda hdb,
+  [features] passed on as -M), `src/device_types_wii.c`
   (configure's registry table, cut down), `tools/gen_romdb.py`
   (generated/romdb.inc).  `gemu_drive_reset_all()` (drive.c, PATCHED) empties
   the drive table between runs; the GameCube's embed: disks are snapshot=on.

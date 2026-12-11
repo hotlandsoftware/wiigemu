@@ -41,7 +41,8 @@
 static const struct { int frame, len; uint32_t btn; } autotest_script[] = {
     {  20, 2, WII_BTN_DOWN }, {  30, 2, WII_BTN_DOWN },     /* home: -> IBM PC 5150  */
     {  50, 2, WII_BTN_ACCEPT },                             /* disk list             */
-    {  80, 2, WII_BTN_DOWN }, {  90, 2, WII_BTN_ACCEPT },   /* DOS330-1.IMG: boot    */
+    {  80, 2, WII_BTN_DOWN }, {  85, 2, WII_BTN_DOWN },     /* past Create new...    */
+    {  90, 2, WII_BTN_ACCEPT },                             /* DOS330-1.IMG: boot    */
     { 1700, 4, WII_BTN_ACCEPT },                            /* Enter: date           */
     { 1800, 4, WII_BTN_ACCEPT },                            /* Enter: time           */
     { 1900, 2, WII_BTN_KEYPAD },                            /* on-screen keyboard    */
@@ -57,6 +58,103 @@ static const struct { int frame, len; uint32_t btn; } autotest_script[] = {
     { 1995, 2, WII_BTN_ACCEPT },                            /* r                     */
     { 2010, 2, WII_BTN_BACK },                              /* keyboard away         */
     { 2030, 4, WII_BTN_ACCEPT },                            /* Enter: DIR            */
+};
+#elif defined(GEMU_WII_AUTOTEST_SCRIPT_IBM5150CFG)
+/*
+ * A saved IBM PC 5150 (make AUTOTEST_SCRIPT=ibm5150cfg; tools/run-dolphin.sh
+ * --script=ibm5150cfg roms/ibm5150 DOS330-1.IMG HD10.IMG, a 10 MB fixed
+ * disk image): Create new..., 320K, MDA with an amber monitor, DOS in A:,
+ * the fixed disk as C:, the mouse on COM2, snapshot on; Save, named "q" on
+ * the keyboard; + on it in the list, Memory down to 256K, Save; then
+ * start it (DOS boots from A:).  The file is sd/gemu/machines/ibm5150.ini.
+ * Freeze points: 330 settings page, 385 keyboard, 420 list with the saved
+ * machine, 470 its settings again, 510 list (saved: 256K), 2700 DOS's date
+ * prompt in amber.
+ */
+static const struct { int frame, len; uint32_t btn; } autotest_script[] = {
+    {  20, 2, WII_BTN_DOWN }, {  30, 2, WII_BTN_DOWN },     /* home: -> IBM PC 5150  */
+    {  50, 2, WII_BTN_ACCEPT },                             /* disk list             */
+    {  80, 2, WII_BTN_DOWN }, {  90, 2, WII_BTN_ACCEPT },   /* Create new...         */
+    { 125, 2, WII_BTN_DOWN },                               /* Memory                */
+    { 130, 2, WII_BTN_RIGHT },                              /* 256K -> 320K          */
+    { 140, 2, WII_BTN_DOWN }, { 145, 2, WII_BTN_RIGHT },    /* Video card: MDA       */
+    { 155, 2, WII_BTN_DOWN }, { 160, 2, WII_BTN_RIGHT },    /* Monitor: Amber        */
+    { 170, 2, WII_BTN_DOWN }, { 175, 2, WII_BTN_DOWN },     /* Disk in A:            */
+    { 180, 2, WII_BTN_ACCEPT },                             /* the diskettes         */
+    { 200, 2, WII_BTN_DOWN }, { 210, 2, WII_BTN_ACCEPT },   /* DOS330-1.IMG          */
+    { 230, 2, WII_BTN_DOWN }, { 235, 2, WII_BTN_DOWN },     /* Fixed disk C:         */
+    { 240, 2, WII_BTN_ACCEPT },                             /* the fixed disks       */
+    { 260, 2, WII_BTN_DOWN }, { 270, 2, WII_BTN_ACCEPT },   /* HD10.IMG              */
+    { 290, 2, WII_BTN_DOWN }, { 295, 2, WII_BTN_DOWN },     /* (D:) Mouse            */
+    { 300, 2, WII_BTN_RIGHT },                              /* COM1 -> COM2          */
+    { 310, 2, WII_BTN_DOWN }, { 315, 2, WII_BTN_RIGHT },    /* Snapshot: On          */
+    { 340, 2, WII_BTN_DOWN }, { 350, 2, WII_BTN_ACCEPT },   /* Save: the keyboard    */
+    { 380, 2, WII_BTN_ACCEPT },                             /* q                     */
+    { 390, 2, WII_BTN_PLUS },                               /* + : done, saved       */
+    { 430, 2, WII_BTN_DOWN }, { 440, 2, WII_BTN_PLUS },     /* + : its settings      */
+    { 455, 2, WII_BTN_DOWN },                               /* Memory                */
+    { 460, 2, WII_BTN_LEFT },                               /* 320K -> 256K          */
+    { 475, 2, WII_BTN_UP }, { 480, 2, WII_BTN_UP },         /* Name                  */
+    { 485, 2, WII_BTN_UP }, { 490, 2, WII_BTN_UP },         /* wrap: Delete, Save    */
+    { 495, 2, WII_BTN_ACCEPT },                             /* saved                 */
+    { 520, 2, WII_BTN_ACCEPT },                             /* start it              */
+};
+#elif defined(GEMU_WII_AUTOTEST_SCRIPT_IBM5150WIN)
+/*
+ * The mouse in Windows 1.01 (make AUTOTEST_SCRIPT=ibm5150win;
+ * tools/run-dolphin.sh --script=ibm5150win roms/ibm5150 WIN101.IMG, a 10 MB
+ * fixed disk with Windows 1.01 set up for a Hercules card, which an
+ * AUTOEXEC.BAT starts).  Wii only: it saves a machine with 544K, Hercules
+ * and the disk as C:, and starts it.  Then the Wii Remote points at the
+ * middle, sweeps up and off past the top left corner (the cursor is pinned
+ * there), comes back and points at File, A held: the File menu; then the
+ * C stick tilted a little takes the cursor right to View, R held: its menu.
+ * Freeze points: 330 list with the saved machine, 3000 Windows, 3790 cursor
+ * in the corner, 3960 File menu, 4120 View menu.
+ */
+static const struct { int frame, len; uint32_t btn; } autotest_script[] = {
+    {  20, 2, WII_BTN_DOWN }, {  30, 2, WII_BTN_DOWN },     /* home: -> IBM PC 5150  */
+    {  50, 2, WII_BTN_ACCEPT },                             /* disk list             */
+    {  80, 2, WII_BTN_DOWN }, {  90, 2, WII_BTN_ACCEPT },   /* Create new...         */
+    { 125, 2, WII_BTN_DOWN },                               /* Memory                */
+    { 130, 2, WII_BTN_RIGHT }, { 135, 2, WII_BTN_RIGHT },   /* 256K -> 544K          */
+    { 140, 2, WII_BTN_RIGHT }, { 145, 2, WII_BTN_RIGHT },
+    { 150, 2, WII_BTN_RIGHT },
+    { 158, 2, WII_BTN_DOWN },                               /* Video card            */
+    { 161, 2, WII_BTN_RIGHT }, { 164, 2, WII_BTN_RIGHT },   /* Hercules (its Windows */
+                                                            /* is set up for one)    */
+    { 167, 2, WII_BTN_DOWN }, { 170, 2, WII_BTN_DOWN },     /* Fixed disk C:         */
+    { 173, 2, WII_BTN_DOWN }, { 176, 2, WII_BTN_DOWN },
+    { 179, 2, WII_BTN_DOWN },
+    { 185, 2, WII_BTN_ACCEPT },                             /* the fixed disks       */
+    { 205, 2, WII_BTN_DOWN }, { 215, 2, WII_BTN_ACCEPT },   /* WIN101.IMG            */
+    { 235, 2, WII_BTN_DOWN }, { 240, 2, WII_BTN_DOWN },     /* D:, Mouse,            */
+    { 245, 2, WII_BTN_DOWN }, { 250, 2, WII_BTN_DOWN },     /* Snapshot, Save        */
+    { 255, 2, WII_BTN_ACCEPT },                             /* the keyboard          */
+    { 285, 2, WII_BTN_ACCEPT },                             /* q                     */
+    { 295, 2, WII_BTN_PLUS },                               /* + : done, saved       */
+    { 335, 2, WII_BTN_DOWN },                               /* q                     */
+    { 345, 2, WII_BTN_ACCEPT },                             /* start it              */
+    { 3890, 100, WII_BTN_X },                               /* Wii Remote A held: File menu */
+};
+#define AUTOTEST_POINTER
+#define IR_OFF (-9999)
+/* The Wii Remote: from frame on it points at x, y (IR_OFF: away from the
+ * screen), moving straight to the next entry's spot by its frame. */
+static const struct { int frame, x, y; } autotest_ir[] = {
+    { 0, IR_OFF, 0 },
+    { 3700, 320, 240 },          /* points at the middle,                   */
+    { 3760, -40, -40 },          /* sweeps up and left past the corner,     */
+    { 3770, IR_OFF, 0 },         /* off the screen (the cursor pinned there) */
+    { 3800, 2, 2 },              /* back in at the corner                   */
+    { 3860, 22, 30 },            /* to File (picture 25, 22)                 */
+    { 4000, 22, 30 },
+};
+/* The C stick, held at cx, cy for len frames from frame, R with it if r. */
+static const struct { int frame, len, cx, cy; bool r; } autotest_cstick[] = {
+    { 0, 0, 0, 0, false },
+    { 4000, 58, 35, 0, false },  /* a little right: a pixel a frame, to View */
+    { 4070, 100, 0, 0, true },   /* R held: the View menu                    */
 };
 #elif defined(GEMU_WII_AUTOTEST_NETPLAY)
 /*
@@ -217,4 +315,64 @@ static uint32_t script_buttons(void)
     return last = b;
 }
 
+static uint32_t script_buttons_last(void)
+{
+    int frame = autotest_frame - 1;
+    if (frame < 0) return 0;
+    if (frame >= AUTOTEST_STOP) frame = AUTOTEST_STOP - 1;
+    uint32_t b = 0;
+    for (size_t i = 0; i < sizeof(autotest_script) / sizeof(autotest_script[0]); i++)
+        if (frame >= autotest_script[i].frame &&
+            frame <  autotest_script[i].frame + autotest_script[i].len)
+            b |= autotest_script[i].btn;
+    return b;
+}
+
 uint32_t wii_autotest_pad(void) { return to_raw(script_buttons()); }
+
+uint32_t wii_autotest_held(void) { return to_raw(script_buttons_last()); }
+
+#ifdef AUTOTEST_POINTER
+/* The frame wii_autotest_pad() last gave, held from the stop on. */
+static int pointer_frame(void)
+{
+    int f = autotest_frame - 1;
+    return f >= AUTOTEST_STOP ? AUTOTEST_STOP - 1 : f;
+}
+#endif
+
+bool wii_autotest_ir(int *x, int *y)
+{
+#ifdef AUTOTEST_POINTER
+    int f = pointer_frame();
+    const int n = (int)(sizeof(autotest_ir) / sizeof(autotest_ir[0]));
+    for (int i = n - 1; i >= 0; i--) {
+        if (f < autotest_ir[i].frame) continue;
+        if (autotest_ir[i].x == IR_OFF) return false;
+        *x = autotest_ir[i].x; *y = autotest_ir[i].y;
+        if (i + 1 < n && autotest_ir[i + 1].x != IR_OFF) {      /* on the way to the next */
+            int t = f - autotest_ir[i].frame, len = autotest_ir[i + 1].frame - autotest_ir[i].frame;
+            *x += (autotest_ir[i + 1].x - autotest_ir[i].x) * t / len;
+            *y += (autotest_ir[i + 1].y - autotest_ir[i].y) * t / len;
+        }
+        return true;
+    }
+#else
+    (void)x; (void)y;
+#endif
+    return false;
+}
+
+void wii_autotest_cstick(int *cx, int *cy, bool *r)
+{
+#ifdef AUTOTEST_POINTER
+    int f = pointer_frame();
+    for (size_t i = 0; i < sizeof(autotest_cstick) / sizeof(autotest_cstick[0]); i++)
+        if (f >= autotest_cstick[i].frame && f < autotest_cstick[i].frame + autotest_cstick[i].len) {
+            *cx = autotest_cstick[i].cx; *cy = autotest_cstick[i].cy;
+            if (autotest_cstick[i].r) *r = true;
+        }
+#else
+    (void)cx; (void)cy; (void)r;
+#endif
+}

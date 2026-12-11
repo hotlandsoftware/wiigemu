@@ -7,6 +7,7 @@
 #include "gemu/wii.h"
 
 #include <stdio.h>
+#include <sys/iosupport.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -35,6 +36,9 @@ void gemu_ensure_parent_dir(const char *path)
 {
     char dir[512];
     snprintf(dir, sizeof(dir), "%s", path);
+    /* libogc's mkdir() reads through a null pointer for a device that isn't
+     * there (no SD card: the GameCube without an SD adapter) */
+    if (!GetDeviceOpTab(dir)) return;
     char *sep = strrchr(dir, '/');
     if (sep && sep > dir && sep[-1] != ':') { *sep = '\0'; mkdir(dir, 0777); }
 }

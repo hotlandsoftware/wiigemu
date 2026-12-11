@@ -76,6 +76,7 @@ SRCS := src/main.c \
         core/src/wii.c core/src/video_wii.c core/src/input_wii.c \
         core/src/audio_wii.c core/src/audio_out_wii.c \
         core/src/menu_wii.c core/src/menubar_wii.c core/src/browser_wii.c \
+        core/src/machines_wii.c \
         core/src/monitor_wii.c core/src/util_wii.c core/src/sha256.c \
         vga/x86/cgafont8x8.c vga/multi/vgafont16.c
 DATA :=

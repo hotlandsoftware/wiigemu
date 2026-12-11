@@ -70,8 +70,13 @@ Controls: a USB keyboard and mouse work as they are. Without them, the D-pad
 is the arrow keys, 2 Enter, 1 Esc, A Space, B Backspace, and - / + opens an
 on-screen keyboard (Shift, Ctrl and Alt stay down until the next key, so
 Ctrl, Alt, Del works too). Point the Wii Remote at the screen to move the
-mouse, with B and A as its buttons. GameCube: A Enter, B Esc, X Space,
-Y Backspace, Z the on-screen keyboard, the C stick the mouse with R and L.
+mouse, with A as its left button and B its right (HOME > Input turns this
+off). The mouse can only say how far it moved, and drivers speed fast moves
+up, so the cursor can end up away from where you point: point past an edge
+of the screen to line them up again. GameCube controller (on the GameCube or
+the Wii): A Enter, B Esc, X Space, Y Backspace, Z the on-screen keyboard,
+the C stick the mouse - slow when tilted a little, fast all the way - with
+R its left button and L its right.
 
 The machine has a CGA card, 256K and a Microsoft serial mouse on COM1.
 `tools/run-dolphin.sh` turns on Dolphin's emulated USB keyboard (your PC's

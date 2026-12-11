@@ -10,8 +10,9 @@
  *              USB keyboard (Wii; Dolphin can emulate one), the controllers
  *              (D-pad arrows, 2/A Enter, 1/B Esc, ...) and an on-screen PC
  *              keyboard (- / + or GameCube Z)
- *   pointer    relative motion from the Wii Remote's IR pointer (B left
- *              button, A right), a USB mouse, or the GameCube C stick (R/L)
+ *   pointer    the mouse, from the Wii Remote's IR pointer (A left button,
+ *              B right), a USB mouse, or the GameCube C stick (R/L); see
+ *              pointer_motion()
  *   HOME       the menu bar: Machine (Pause, Reset, ...), Drives (insert
  *              or eject a disk in each drive the machine registered with
  *              its monitor), Input
@@ -169,7 +170,8 @@ struct GemuDisplay {
     /* pointer */
     bool         ir_mouse;               /* Input > Wii Remote pointer is the mouse */
     bool         ir_was_on;
-    int          ir_x, ir_y;
+    int          ir_x, ir_y;             /* where it pointed at the last poll */
+    int          frac_x, frac_y;         /* motion not yet a whole picture pixel */
     GemuPointerState ptr;
 
     /* the last frame, for redraws under the menu bar: ARGB (last), or
@@ -473,10 +475,11 @@ static void drive_insert(void *ud, int idx)
     GemuDisplay *d = ud;
     const GemuMediaDevice *dev = gemu_monitor_media_get(d->mon, idx);
     if (!dev || !dev->change || !cur_machine) return;
-    WiiMachine pick = *cur_machine;          /* its disk images, no built-in entry */
-    pick.builtin_label = NULL;
-    const char *path = NULL;
-    WiiExit why = wii_browser_run(&pick, true, &path);
+    WiiMachine pick = *cur_machine;          /* its disk images only: no built-in */
+    pick.builtin_label = NULL;               /* entry or saved machines */
+    pick.config = NULL;
+    const char *path = NULL, *saved = NULL;
+    WiiExit why = wii_browser_run(&pick, true, &path, &saved);
     if (why == WII_EXIT_TO_MENU || !path) return;           /* went back: no change */
     if (why != WII_EXIT_NONE) { d->quit = true; wii_request_exit(why); return; }
     char err[256] = "";
@@ -680,6 +683,55 @@ static void read_usb(GemuDisplay *d, int *mdx, int *mdy, bool *ml, bool *mr)
 #endif
 }
 
+/*
+ * This poll's mouse motion from the Wii Remote and the C stick, in picture
+ * pixels (the machine's frame; the canvas shows it stretched to fill it).
+ *
+ * The Wii Remote moves the mouse as far as the pointer moved, so the
+ * machine's cursor follows it.  A serial mouse only says how far it moved,
+ * not where it is, and drivers speed fast moves up, so the two can drift
+ * apart; going past an edge of the screen brings them together again - the
+ * motion beyond it pins the cursor to that edge, and leaving the screen
+ * near an edge pushes it all the way there.
+ *
+ * The C stick moves it at a speed that grows with the square of the tilt:
+ * a pixel at a time when barely tilted, across the screen in about a
+ * second when all the way.
+ */
+static void pointer_motion(GemuDisplay *d, const WiiPointer *wp, bool pointing, int *dx, int *dy)
+{
+    int cw = wii_video_width(), ch = wii_video_height();
+    int pw = d->last_w > 0 ? d->last_w : cw, ph = d->last_h > 0 ? d->last_h : ch;
+    long fx = 0, fy = 0;                 /* this poll's motion, in picture pixels x canvas size */
+
+    if (pointing) {
+        if (d->ir_was_on) {
+            fx = (long)(wp->x - d->ir_x) * pw;
+            fy = (long)(wp->y - d->ir_y) * ph;
+        }
+        d->ir_x = wp->x; d->ir_y = wp->y;
+    } else if (d->ir_was_on && !wp->on_screen) {
+        /* off the screen: if it went off near an edge, to that edge */
+        if (d->ir_x < cw / 8)          fx = -2L * pw * cw;
+        if (d->ir_x >= cw - cw / 8)    fx =  2L * pw * cw;
+        if (d->ir_y < ch / 8)          fy = -2L * ph * ch;
+        if (d->ir_y >= ch - ch / 8)    fy =  2L * ph * ch;
+    }
+    d->ir_was_on = pointing;
+
+    /* C stick: t = tilt / WII_POINTER_STICK; t^2 * pw/60 pixels a frame */
+    const long S = WII_POINTER_STICK;
+    fx += (long)wp->stick_x * (wp->stick_x < 0 ? -wp->stick_x : wp->stick_x) * pw / 60 * cw / (S * S);
+    fy += (long)wp->stick_y * (wp->stick_y < 0 ? -wp->stick_y : wp->stick_y) * pw / 60 * ch / (S * S);
+    if (!wp->stick_x && !pointing) d->frac_x = 0;    /* at rest: no stray pixel later */
+    if (!wp->stick_y && !pointing) d->frac_y = 0;
+
+    /* to whole pixels, keeping the rest for the next poll */
+    fx += d->frac_x; fy += d->frac_y;
+    *dx += (int)(fx / cw); d->frac_x = (int)(fx % cw);
+    *dy += (int)(fy / ch); d->frac_y = (int)(fy % ch);
+}
+
 static void redraw_if_needed(GemuDisplay *d);
 #ifdef GEMU_WII_AUTOTEST
 static void poll_timing(GemuDisplay *d);
@@ -710,18 +762,15 @@ uint32_t gemu_display_poll(GemuDisplay *d)
     bool osk_was_on = d->osk_on;
     if (in.pressed & WII_BTN_KEYPAD) d->osk_on = !d->osk_on;
 
-    /* Pointer: the Wii Remote's moves since the last poll, the C stick's,
-     * a USB mouse's.  Its buttons are the mouse's while it points at the
-     * screen, so A/B aren't keys then. */
-    int dx = wp.dx, dy = wp.dy;
+    /* Pointer: the mouse moves in the machine's picture pixels, as a
+     * desktop mouse moves it on upstream (see pointer_motion). */
+    int dx = 0, dy = 0;
     bool left = false, right = false;
     bool pointing = wp.on_screen && d->ir_mouse && !d->osk_on;
-    if (pointing) {
-        if (d->ir_was_on) { dx += wp.x - d->ir_x; dy += wp.y - d->ir_y; }
-        d->ir_x = wp.x; d->ir_y = wp.y;
-    }
-    d->ir_was_on = pointing;
-    if (pointing || !wp.on_screen) { left = wp.left; right = wp.right; }
+    pointer_motion(d, &wp, pointing, &dx, &dy);
+    if (pointing) { left = wp.ir_left; right = wp.ir_right; }
+    if (wp.pad_left)  left = true;
+    if (wp.pad_right) right = true;
     read_usb(d, &dx, &dy, &left, &right);
     if (d->osk_on) { dx = dy = 0; left = right = false; }
     d->ptr = (GemuPointerState){

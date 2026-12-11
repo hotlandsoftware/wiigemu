@@ -44,16 +44,22 @@ WiiInput wii_input_poll(bool game);
 void wii_input_flush(void);
 
 /*
- * A pointing device for machines with a mouse, from the last poll: Wii
- * Remote 1's IR pointer (on_screen, x/y in canvas pixels; buttons B and A
- * while it points at the screen), and the GameCube pad 1's C stick as
- * relative motion (dx/dy, canvas pixels this frame; buttons R and L).
+ * Pointing devices for machines with a mouse, from the last poll:
+ *
+ *   Wii Remote 1   its IR pointer: on_screen, and x/y in canvas pixels
+ *                  (a little past the canvas's edges while it still sees
+ *                  the sensor bar); buttons A (left) and B (right)
+ *   GameCube pad 1 its C stick, past a dead zone (-STICK..STICK, right and
+ *                  down positive); buttons R (left) and L (right), the
+ *                  triggers counting from half way down
  */
+#define WII_POINTER_STICK 80
 typedef struct {
-    bool on_screen;      /* Wii Remote pointing at the screen */
-    int  x, y;           /* where, when on_screen */
-    int  dx, dy;         /* relative motion (C stick) */
-    bool left, right;    /* buttons held */
+    bool on_screen;              /* Wii Remote pointing at the screen */
+    int  x, y;                   /* where, when on_screen */
+    bool ir_left, ir_right;      /* its A / B */
+    int  stick_x, stick_y;       /* C stick, 0 in its dead zone */
+    bool pad_left, pad_right;    /* R / L */
 } WiiPointer;
 WiiPointer wii_input_pointer(void);
 
@@ -61,8 +67,15 @@ WiiPointer wii_input_pointer(void);
 /* tests/autotest_wii.c: the script as raw buttons of Wii Remote 1 (WPAD_*),
  * or on the GameCube of pad 1 (PAD_*). */
 uint32_t wii_autotest_pad(void);
+/* What wii_autotest_pad() gave last, without moving the script on. */
+uint32_t wii_autotest_held(void);
 /* Script finished (AUTOTEST=N): machines stop advancing. */
 bool     wii_autotest_frozen(void);
+/* The script's Wii Remote pointer: true and where (canvas pixels) while it
+ * points at the screen. */
+bool     wii_autotest_ir(int *x, int *y);
+/* The script's C stick on pad 1 (-128..127 each, up positive), and R. */
+void     wii_autotest_cstick(int *cx, int *cy, bool *r);
 #endif
 
 /* Set by the Wii/Wii Remote power or reset buttons. */

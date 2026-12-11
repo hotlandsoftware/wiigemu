@@ -44,7 +44,6 @@ static void read_pointer(void)
 {
     WiiPointer p = {0};
 #ifdef HW_RVL
-
     static int vres_w, vres_h;
     if (vres_w != wii_video_width() || vres_h != wii_video_height()) {
         vres_w = wii_video_width(); vres_h = wii_video_height();
@@ -52,21 +51,36 @@ static void read_pointer(void)
     }
     ir_t ir;
     WPAD_IR(WPAD_CHAN_0, &ir);
+#ifdef GEMU_WII_AUTOTEST
+    int ax, ay;
+    if (wii_autotest_ir(&ax, &ay)) { ir.valid = 1; ir.x = (float)ax; ir.y = (float)ay; }
+#endif
     if (ir.valid) {
         uint32_t w = WPAD_ButtonsHeld(WPAD_CHAN_0);
+#ifdef GEMU_WII_AUTOTEST
+        w |= wii_autotest_held();
+#endif
         p.on_screen = true;
         p.x = (int)ir.x; p.y = (int)ir.y;
-        p.left = (w & WPAD_BUTTON_B) != 0;
-        p.right = (w & WPAD_BUTTON_A) != 0;
+        p.ir_left = (w & WPAD_BUTTON_A) != 0;
+        p.ir_right = (w & WPAD_BUTTON_B) != 0;
     }
 #endif
-    /* C stick: a dead zone, then up to ~8 pixels a frame */
     int cx = PAD_SubStickX(0), cy = PAD_SubStickY(0);
-    if (cx > 12 || cx < -12) p.dx = cx / 12;
-    if (cy > 12 || cy < -12) p.dy = -cy / 12;
-    uint32_t pad = PAD_ButtonsHeld(0);
-    if (pad & PAD_TRIGGER_R) p.left = true;
-    if (pad & PAD_TRIGGER_L) p.right = true;
+    bool r = PAD_TriggerR(0) >= 100 || (PAD_ButtonsHeld(0) & PAD_TRIGGER_R);
+    bool l = PAD_TriggerL(0) >= 100 || (PAD_ButtonsHeld(0) & PAD_TRIGGER_L);
+#ifdef GEMU_WII_AUTOTEST
+    wii_autotest_cstick(&cx, &cy, &r);
+#endif
+    /* a dead zone of 12, then 1..WII_POINTER_STICK (a C stick reaches
+     * about 90 at most, so a little short of that is full speed) */
+    const int dz = 12;
+    if (cx > dz)  p.stick_x = cx - dz < WII_POINTER_STICK ? cx - dz : WII_POINTER_STICK;
+    if (cx < -dz) p.stick_x = cx + dz > -WII_POINTER_STICK ? cx + dz : -WII_POINTER_STICK;
+    if (cy > dz)  p.stick_y = -(cy - dz < WII_POINTER_STICK ? cy - dz : WII_POINTER_STICK);
+    if (cy < -dz) p.stick_y = -(cy + dz > -WII_POINTER_STICK ? cy + dz : -WII_POINTER_STICK);
+    p.pad_left = r;
+    p.pad_right = l;
     pointer = p;
 }
 
@@ -139,7 +153,6 @@ WiiInput wii_input_poll(bool game)
 #ifdef HW_RVL
     WPAD_ScanPads();
 #endif
-    read_pointer();
 
     uint32_t held = 0, port[WII_INPUT_PORTS];
     for (int c = 0; c < WII_INPUT_PORTS; c++) {
@@ -159,6 +172,7 @@ WiiInput wii_input_poll(bool game)
         port[c] |= map_gcpad(pad, PAD_StickX(c), PAD_StickY(c));
         held |= port[c];
     }
+    read_pointer();                  /* after: the script's frame has begun */
 
     /* Switching layouts (menu <-> game): buttons already down, e.g. the A
      * press that launched a ROM, are ignored until they are released. */

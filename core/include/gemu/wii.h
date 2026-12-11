@@ -22,6 +22,8 @@ typedef enum {
     WII_EXIT_POWEROFF,
 } WiiExit;
 
+struct WiiMachineConfig;             /* gemu/machines_wii.h */
+
 typedef struct WiiMachine {
     const char *name;               /* "chip8"; ROMs live in sd:/gemu/<name>/ */
     const char *description;        /* "CHIP-8" */
@@ -33,6 +35,9 @@ typedef struct WiiMachine {
      * On load failure call wii_set_error() and return WII_EXIT_TO_MENU.
      */
     WiiExit (*run)(const char *rom_path);
+    /* Non-NULL: machines can be set up and saved under a name (the ROM
+     * browser's "Create new...", gemu/machines_wii.h). */
+    const struct WiiMachineConfig *config;
 } WiiMachine;
 
 /* Bring up video, input, audio and storage; remembers the app directory. */
@@ -90,8 +95,12 @@ bool        wii_machine_handles(const WiiMachine *m, const char *path);
 
 /*
  * ROM browser for one machine.  Returns WII_EXIT_NONE with *rom set to the
- * chosen path (NULL = built-in program), WII_EXIT_TO_MENU when the user goes
- * back (only offered if can_go_back), or a loader / power-off request.
- * The returned path stays valid until the next call.
+ * chosen path (NULL = built-in program) - or, for a machine with saved
+ * setups (m->config), *saved to the chosen one's id (else NULL) -
+ * WII_EXIT_TO_MENU when the user goes back (only offered if can_go_back),
+ * or a loader / power-off request.  Creating, changing and deleting saved
+ * machines happens in here.  The returned strings stay valid until the
+ * next call.
  */
-WiiExit     wii_browser_run(const WiiMachine *m, bool can_go_back, const char **rom);
+WiiExit     wii_browser_run(const WiiMachine *m, bool can_go_back, const char **rom,
+                            const char **saved);
